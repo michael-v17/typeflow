@@ -122,3 +122,8 @@ An earlier solo pair of runs (same day) took 3.4–5.1 s — launch-day load may
 - `claude -p` was available in Claude Code 2.1.293 with subscription auth.
 - Picking one of the two Claude accounts = set `CLAUDE_CONFIG_DIR` for the subprocess.
 - Judge the outputs, not the self-reported `score` — Apple's 92 average was the worst quality.
+
+## The README's Measured table
+
+The README's [Measured](../README.md#measured) table takes the times, the scores and Haiku's cost from the
+2026-10-07 run above, and Luna's cost from the 2026-10-26 rerun at API list prices.
