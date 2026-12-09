@@ -31,10 +31,10 @@ Terminal emulators don't use `NSTextView`, so they bypass Apple's entire writing
 ## Features
 
 - **Apple text intelligence in the composer** — autocorrect, continuous spellcheck, grammar, text replacement, Writing Tools. Smart quotes/dashes are **off** on purpose so `"strings"` and `--flags` in your prompts aren't mangled.
-- **Contraction autocorrect** — fixed as you type, on a word boundary, in any draft language: `dont`, `doesnt`, `didnt`, `isnt`, `wasnt`, `arent`, `werent`, `havent`, `hasnt`, `couldnt`, `wouldnt`, `shouldnt`, `im`, `ive` (plus a lone `i` → `I`). `cant`, `wont`, `ill`, `id`, `its`, `were`, `well`, `hell` and `shell` are real words, so they're never auto-fixed: the right form depends on the sentence, and the spell checker and the suggestions panel can still point them out.
-- **Sentence starts capitalized** — `give me` → `Give me`, `done. it works` → `done. It works`, and `i'm` / `i've` / `i'll` / `i'd` → `I'm`…, once the word is typed. Only a plain lowercase word, so `--force`, `readme.md` or `iOS` stay as typed; not after `e.g.`, `etc.`, `...` or `:`; ⌘Z undoes it.
+- **Contraction autocorrect** — fixed as you type, in any draft language: `dont` → `don't`, `im` → `I'm`, a lone `i` → `I`. Ones that are also real words (`cant`, `its`, `well`, …) are never auto-fixed.
+- **Sentence starts capitalized** — `give me` → `Give me`, and `i'm` → `I'm`, once the word is typed. Only a plain lowercase word, so `--force` or `iOS` stay as typed; ⌘Z undoes it.
 - **Apple dictation** — a mic button (or your system dictation shortcut) dictates straight into the composer.
-- **Straight into Claude Code** — ↵ hands the prompt to Warp's Rich Input in the focused tab, which submits it to `claude`. Nothing is pasted until Warp confirms Rich Input opened. If it doesn't open, nothing is typed anywhere: the composer keeps the text and shows **"Couldn't open Warp's input — text kept"** with a **Copy** button.
+- **Straight into Claude Code** — ↵ hands the prompt to Warp's Rich Input in the focused tab, which submits it to `claude`. Nothing is pasted until Rich Input is confirmed open; otherwise the composer keeps the text.
 - **Keep-open mode** (default on) — Enter sends but leaves the composer open for rapid multi-send.
 - **Multi-session aware** — the composer **follows the focused Warp tab** and keeps a **separate draft per `claude` session**, so switching tabs never loses what you typed.
 
@@ -43,14 +43,16 @@ Terminal emulators don't use `NSTextView`, so they bypass Apple's entire writing
 <p align="center"><sub>The composer under Warp: ↵ put the prompt into the focused <code>claude</code> session.</sub></p>
 
 - **Inline word completion** — finishes the word you're typing (`becom` → `become`) as gray ghost text via the system dictionary: instant, local, English or Spanish detected per draft. **Tab** accepts.
-- **On-device suggestions** — while you pause on an English draft, Apple's on-device model (Foundation Models) lists grammar and word-form fixes under the text, each with **Fix** (or **Fix all**). Nothing is applied until you click. Fixes land on whole words only, and a plural noun isn't made singular unless the sentence calls for it.
+- **On-device suggestions** — while you pause on an English draft, Apple's on-device model lists grammar and word-form fixes under the text, each with **Fix** (or **Fix all**). Nothing is applied until you click.
 
 ![The composer completing a word in gray, with the on-device suggestions panel under the draft](assets/completion.png)
 
 <p align="center"><sub>Inline completion in gray, and the on-device suggestions panel under the draft.</sub></p>
 
-- **⌘K English coach** — checks the draft before you send: a score, grammar and usage fixes with a one-click corrected version (tracked as editable colored changes), and why each mistake happened, including when it comes from Spanish. It also catches single-word Spanish false friends used with their Spanish meaning (actually = actualmente, eventually = eventualmente, assist = asistir, …). Runs through **your own** `codex`, `claude` or `agy` CLI; which model runs it by default was [measured](docs/coach-benchmark.md). Optional — everything else works without it.
-- **Reply mode** — attach the message you're answering (⌘⇧V or **Reply to copied message**; a copied screenshot works too), write your own idea in English or Spanish, and ⌘K suggests a reply that answers what was asked, the way it was asked.
+- **⌘K English coach** — checks the draft: a score, a one-click corrected version, and why each mistake happened, including when it comes from Spanish. Optional; runs through **your own** `codex`, `claude` or `agy` CLI.
+- **Reply mode** — attach the message you're answering (⌘⇧V), write your own idea in English or Spanish, and ⌘K suggests a reply that answers what was asked, the way it was asked.
+
+The detail (every contraction fixed and never fixed, the capitalisation exceptions, the false friends, reply mode, a send that fails) is in [docs/features.md](docs/features.md).
 
 ### Beyond Claude Code
 
@@ -62,7 +64,7 @@ Select text in any app (or copy it, where the app won't share its selection, lik
 - **⌥⌘T** — translate English ↔ Spanish in a small card under the selection, with ▶ and **Copy**.
 - **⌥⌘R** — read it aloud in a small player.
 
-The shortcuts cover apps without Services, like Warp and most Electron apps. Translation (Apple's Translation framework) and the voices run on-device: free, and offline once English and Spanish are downloaded (System Settings → General → Language & Region → Translation Languages).
+The shortcuts cover apps without Services, like Warp and most Electron apps. Translation and the voices run on-device: free, and offline once the languages are downloaded ([how](docs/features.md#beyond-claude-code-translation-and-read-aloud)).
 
 ## Measured
 
@@ -77,10 +79,6 @@ Which model runs the ⌘K coach was measured, not guessed. Every setup got the s
 
 - **Decision:** Luna is the default and Sol the deeper ⌘K-again check; no Apple provider. At this volume cost doesn't decide it; quality does.
 - **The score is each model's own grade of the draft, not a quality measure:** Apple graded highest and wrote the worst corrections.
-- Times come from all setups running at once, which inflates them a little. Luna's cost is from the 2026-10-26 rerun at API list prices; on a ChatGPT or Claude plan a check spends allowance, not money.
-- **2026-10-26:** Terra (`gpt-6.1-terra`, medium) joined as a second Codex option. It keeps the meaning of Spanish drafts better; Luna is still better at English coaching and stays the default (small sample: 5 Spanish drafts, 2 runs each).
-
-The drafts themselves are withheld (they're real practice text); the doc explains how to rerun with your own.
 
 ## Requirements
 
@@ -148,39 +146,7 @@ flowchart TD
 
 Your pasteboard is saved and restored around each send, nothing is pasted until Warp confirms Rich Input opened, and the composer follows the focused Warp tab by matching its window title (`WarpInspector`) to a detected `claude` session (`ProcessWatcher`).
 
-<details>
-<summary>Source layout</summary>
-
-| Source | Responsibility |
-|---|---|
-| `App.swift` | Lifecycle, ⌥Space hotkey, menu bar, launch-time Accessibility prompt |
-| `ComposerWindow.swift` | The floating composer: footer, ⋯ menu, keyboard handling, suggestions and coach panels, Warp tab-follow + per-session drafts |
-| `GhostTextView.swift` | Draws the gray inline suggestion (kept out of the text buffer) |
-| `WordCompleter.swift` | Current-word completion via `NSSpellChecker` |
-| `GrammarReviewer.swift` | The on-device suggestions (Foundation Models): grammar and word-form fixes, never auto-applied |
-| `ContractionCorrector.swift` | The unambiguous apostrophe fixes (`dont`→`don't`) + `i`→`I`, and sentence starts / `i'm` capitalized |
-| `DraftLanguage.swift` | English or Spanish per draft; Spanish pauses the English-only helpers |
-| `EnglishCoach.swift` | The ⌘K coach and reply mode: bundled prompts and schemas, run through `codex`, `claude` or `agy` |
-| `TrackChanges.swift` | Word diff from your draft to the coach's version (removed in red, added in green, slips in yellow) |
-| `CoachInsights.swift` | Local, model-free notes for the coach panel from the learning log (inert unless configured) |
-| `WingmanEnglishLog.swift` | One send's record and its optional tag; appends ⌘K-checked sends to the learning log (inert unless configured) |
-| `ScreenText.swift` | Reply mode: a pasted screenshot, read on-device by Apple Vision |
-| `SelectedText.swift` | Text selected in another app: right-click → TypeFlow (macOS Services) and the ⌥⌘E / ⌥⌘K / ⌥⌘T hotkeys |
-| `SelectionCard.swift` | The small card under a selection: a translation or a quick correction |
-| `Translator.swift` | English ↔ Spanish with Apple's on-device Translation framework |
-| `Speaker.swift` | Read aloud with Apple's on-device voices |
-| `ReadAloudPanel.swift` | ⌥⌘R's player |
-| `GhostCompleter.swift` | **Dormant** — on-device Foundation Models phrase completion |
-| `WarpInjector.swift` | The send path — keystroke synthesis into Warp's Rich Input |
-| `RichInputCheck.swift` | Confirms ⌃G opened Rich Input before anything is pasted |
-| `WarpInspector.swift` | Reads Warp's focused-window title for session-following |
-| `ProcessWatcher.swift` | `libproc` detection of `claude` sessions (adaptive polling) |
-| `HotKey.swift` | Carbon hotkeys (⌥Space and the any-app shortcut table), and the double-tapped ⌥ ⌥ |
-| `PTYWriter.swift` | **Legacy** — the old PTY-write path, not used |
-
-Build helpers in `scripts/`: `make-cert.sh` (stable signing identity, once), `make-icon.sh` (renders `Resources/AppIcon.icns`), `make-app.sh` (build + bundle + sign). Unit tests in `Tests/TypeFlowTests`: send tags, contractions, suggestion placement, the coach files, the send failure, `TrackChanges`, `WordCompleter`, the any-app shortcuts, the right-click services, translation and read aloud.
-
-</details>
+What each source file does, the build helpers and the tests: [docs/source-layout.md](docs/source-layout.md).
 
 ## Roadmap
 
@@ -199,9 +165,9 @@ If you spend hours a day writing prose-heavy prompts to Claude Code, doing it in
 
 ## Privacy
 
-TypeFlow makes **no network calls of its own and collects nothing**. The only thing that leaves the composer is the prompt you send, delivered as keystrokes into your own Warp. The ⌘K coach runs your own `codex`, `claude` or `agy` CLI with your logins — TypeFlow ships no API keys and talks to no endpoints. A screenshot pasted for reply mode goes to that same CLI for the check, and is never saved beyond it or logged. Translation and read aloud use Apple's on-device frameworks. To read a selection in another app, the any-app shortcuts use Accessibility, or a ⌘C that puts your clipboard back afterwards.
+TypeFlow makes **no network calls of its own and collects nothing**. Only the prompt you send leaves the composer, as keystrokes into your own Warp. The ⌘K coach runs your `codex`, `claude` or `agy` CLI with your logins: no API keys shipped, no endpoints called. A reply-mode screenshot goes to that CLI for the check, never saved beyond it or logged. Translation and read aloud use Apple's on-device frameworks. Another app's selection is read via Accessibility or a clipboard-restoring ⌘C.
 
-An optional local learning-log integration (for an English-practice corpus) is compiled in but stays **completely inert** unless it's explicitly configured on your machine (the `WingmanEnglishConfig` default or `$WINGMAN_ENGLISH_VAULT`). Its companion setting, **Tag sends for the learning log** (⋯ menu, **off by default**), starts each prompt sent to Warp with a short tag the learning-log hook reads: `;;tf ` sent as written, `;;tf+ ` the coach's version, `;;re ` a reply, `;;v ` dictated. Off, the text reaches Warp exactly as written. Copies (⌘⇧C) never carry a tag.
+An optional local learning log is compiled in but stays **completely inert** unless configured on your machine; its send tags are **off by default**. [Details](docs/features.md#the-learning-log-and-its-send-tags).
 
 ## License
 
