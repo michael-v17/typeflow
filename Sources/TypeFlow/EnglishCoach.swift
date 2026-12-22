@@ -193,6 +193,10 @@ enum CoachProvider: Hashable {
         }
     }
 
+    /// Codex models that run in its Fast mode: 15–50% less waiting, same model
+    /// and prompt (docs/coach-benchmark.md). Not Sol: Codex says Fast uses more of the plan there.
+    static func isFast(model: String) -> Bool { CodexModel(rawValue: model) != nil }
+
     /// Human name for a model id, e.g. in the result header.
     static func displayName(model: String) -> String {
         switch model {
@@ -237,8 +241,8 @@ enum CoachProvider: Hashable {
     /// Menu row's second line: what to expect (docs/coach-benchmark.md).
     var menuSubtitle: String {
         switch self {
-        case .codex(.luna): return "Best fixes · ~6 s · ⌘K again: GPT-6 Sol"
-        case .codex(.terra): return "Lighter rewrites, closer translations · ~6 s · ⌘K again: GPT-6 Sol"
+        case .codex(.luna): return "Best fixes · ~4–7 s · ⌘K again: GPT-6 Sol"
+        case .codex(.terra): return "Lighter rewrites, closer translations · ~4–5 s · ⌘K again: GPT-6 Sol"
         case .claude(_, .haiku): return "~8 s · ⌘K again: Sonnet 5.5"
         case .claude(_, .sonnet): return "~5 s · most consistent Claude"
         case .antigravity: return "~10–25 s · ⌘K again: Flash medium"
@@ -302,7 +306,7 @@ final class EnglishCoach {
     /// `--disable <feature>` args, computed once from `codex features list` so
     /// the list tracks whatever the installed Codex version ships. Shared by the
     /// composer's coach and the quick correction's.
-    private static var disableArgs: [String]?
+    private static var enabledFeatures: [String]?
 
     /// The rules + schema for one kind of check: a plain English check, or a
     /// reply to a message (`context`). Files live in `workDir()`.
@@ -388,7 +392,7 @@ final class EnglishCoach {
     private func checkWithCodex(_ text: String, model: String, mode: Mode, image: URL?,
                                 dir: URL) async throws -> Data {
         guard let codex = Self.codexURL() else { throw CoachError.codexNotFound }
-        if Self.disableArgs == nil { Self.disableArgs = await Self.featureDisableArgs(codex: codex) }
+        if Self.enabledFeatures == nil { Self.enabledFeatures = await Self.features(codex: codex) }
 
         let out = dir.appendingPathComponent("last-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: out) }
@@ -403,7 +407,7 @@ final class EnglishCoach {
             "--output-schema", dir.appendingPathComponent(mode.schemaFile).path,
             "-o", out.path,
         ]
-        args += Self.disableArgs ?? []
+        args += Self.speedArgs(model: model, enabledFeatures: Self.enabledFeatures ?? [])
         // Last: `-i` takes every value up to the next flag.
         if let image { args += ["-i", image.path] }
         // The draft goes in via stdin (no positional prompt), so text starting
@@ -592,9 +596,18 @@ final class EnglishCoach {
         var errData = Data()
     }
 
-    /// `codex features list` →`--disable x` for every enabled feature. Keeps
-    /// `code_mode_host` (disabling it only adds an error event, no savings).
-    private static func featureDisableArgs(codex: URL) async -> [String] {
+    /// `--disable x` for every enabled feature, which keeps the prompt small.
+    /// Keeps `code_mode_host` (disabling it only adds an error event, no savings)
+    /// and, for a fast model, `fast_mode`: Codex ignores the tier without it.
+    nonisolated static func speedArgs(model: String, enabledFeatures: [String]) -> [String] {
+        let fast = CoachProvider.isFast(model: model)
+        let kept: Set = fast ? ["code_mode_host", "fast_mode"] : ["code_mode_host"]
+        return (fast ? ["-c", "service_tier=priority"] : [])
+            + enabledFeatures.filter { !kept.contains($0) }.flatMap { ["--disable", $0] }
+    }
+
+    /// The features `codex features list` reports as on.
+    private static func features(codex: URL) async -> [String] {
         await Task.detached {
             let p = Process()
             p.executableURL = codex
@@ -606,13 +619,10 @@ final class EnglishCoach {
             guard (try? p.run()) != nil else { return [] }
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
-            var args: [String] = []
-            for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
                 let cols = line.split(whereSeparator: { $0.isWhitespace })
-                guard let name = cols.first, cols.last == "true", name != "code_mode_host" else { continue }
-                args += ["--disable", String(name)]
+                return cols.last == "true" ? cols.first.map(String.init) : nil
             }
-            return args
         }.value
     }
 

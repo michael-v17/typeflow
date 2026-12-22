@@ -23,18 +23,21 @@ def codex_disable():
     for line in out.splitlines():
         c = line.split()
         if c and c[-1] == "true" and c[0] != "code_mode_host":
-            args += ["--disable", c[0]]
+            args.append(c[0])
     return args
 DIS = codex_disable()
 
-def run_codex(model, text, effort="low"):
+def run_codex(model, text, effort="low", fast=False):
     with tempfile.TemporaryDirectory() as d:
         out = f"{d}/o.json"
         args = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-rules",
                 "--ignore-user-config", "-s", "read-only", "-m", model,
                 "-c", f"model_reasoning_effort={effort}", "-c", "web_search=disabled",
                 "-c", f"model_instructions_file={COACH}/coach.md",
-                "--output-schema", f"{COACH}/schema.json", "-o", out, "--json"] + DIS
+                "--output-schema", f"{COACH}/schema.json", "-o", out, "--json"]
+        # Codex ignores the fast tier while fast_mode is disabled.
+        args += ["-c", "service_tier=priority"] + [a for f in DIS if f != "fast_mode" for a in ("--disable", f)] \
+            if fast else [a for f in DIS for a in ("--disable", f)]
         t0 = time.time()
         p = subprocess.run(args, input=text, capture_output=True, text=True, cwd=d)
         dt = time.time() - t0
@@ -94,6 +97,8 @@ CONFIGS = {
     "luna":         lambda t: run_codex("gpt-6-luna", t),
     "terra":        lambda t: run_codex("gpt-6.1-terra", t),
     "terra-medium": lambda t: run_codex("gpt-6.1-terra", t, "medium"),
+    "luna-fast":    lambda t: run_codex("gpt-6-luna", t, fast=True),
+    "terra-medium-fast": lambda t: run_codex("gpt-6.1-terra", t, "medium", fast=True),
     "sol":          lambda t: run_codex("gpt-6-sol", t),
     "haiku-low":    lambda t: run_claude("claude-haiku-5-5", "low", t),
     "haiku-medium": lambda t: run_claude("claude-haiku-5-5", "medium", t),
