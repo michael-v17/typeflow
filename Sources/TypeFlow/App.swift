@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         composer = ComposerWindow { [weak self] send in
-            self?.sendToClaude(send) ?? false
+            self?.sendToClaude(send) ?? .failed
         }
         watcher = ProcessWatcher()
         watcher.onChange = { [weak self] sessions in
@@ -219,10 +219,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Returns true if the prompt was sent. False lets the composer keep the
-    /// text (and stay open) instead of clearing on a failed send.
+    /// `.failed` lets the composer keep the text (and stay open) instead of
+    /// clearing on a failed send.
     @discardableResult
-    private func sendToClaude(_ send: ComposerSend) -> Bool {
+    private func sendToClaude(_ send: ComposerSend) -> SendOutcome {
+        // claude inside tmux can't be reached through Rich Input: tmux takes the
+        // prompt itself. If it's not certain which claude is in front, copy.
+        switch TmuxSender.currentRoute(sessions: watcher.sessions) {
+        case .richInput:
+            break
+        case .pane(let pane, let session):
+            var send = send
+            send.cwd = session.cwd
+            switch TmuxSender.send(send.payload(), to: pane) {
+            case .submitted:
+                WingmanEnglishLog.record(send)
+                WarpInjector.activateWarp()
+                return .sent
+            case .pasted:
+                NSSound.beep()
+                composer.showSendFailure(send.text, message: ComposerWindow.pastedInTmuxMessage)
+                return .failed
+            case .failed:
+                return copyForTmux(send)
+            }
+        case .unclear:
+            return copyForTmux(send)
+        }
+
         // v2: send into Warp's Rich Input via keystroke synthesis instead of
         // writing into the claude PTY directly. Rich Input handles paste /
         // edit / submit natively, so we sidestep every claude-CLI input quirk.
@@ -232,24 +256,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             try WarpInjector.send(send.payload())
             WingmanEnglishLog.record(send)
-            return true
+            return .sent
         } catch WarpInjector.InjectError.richInputNotOpened {
             // Nothing was typed into Warp. No alert: the composer keeps the text
             // and says so in its footer, with a Copy button.
             NSSound.beep()
             fputs("TypeFlow: \(WarpInjector.InjectError.richInputMessage)\n", stderr)
             composer.showSendFailure(send.text)
-            return false
+            return .failed
         } catch let error as WarpInjector.InjectError {
             NSSound.beep()
             fputs("TypeFlow: \(error)\n", stderr)
             showAlert(message: String(describing: error))
-            return false
+            return .failed
         } catch {
             NSSound.beep()
             fputs("TypeFlow: failed to send: \(error)\n", stderr)
-            return false
+            return .failed
         }
+    }
+
+    /// The prompt on the clipboard and Warp in front, ready for ⌘V. Logged like a
+    /// send: it is on its way to claude, with its tags.
+    private func copyForTmux(_ send: ComposerSend) -> SendOutcome {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        guard pb.setString(send.payload(), forType: .string) else {
+            NSSound.beep()
+            composer.showSendFailure(send.text, message: ComposerWindow.copyFailedMessage)
+            return .failed
+        }
+        WingmanEnglishLog.record(send)
+        WarpInjector.activateWarp()
+        return .copied
     }
 
     private func showAlert(message: String) {

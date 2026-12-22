@@ -13,7 +13,8 @@ struct ComposerSend {
     /// True when `text` is the coach's correction/translation rather than the draft.
     let corrected: Bool
     /// The Claude session's folder, when known (nil for a clipboard copy).
-    let cwd: String?
+    /// A tmux send sets the folder of the claude it actually reaches.
+    var cwd: String?
     /// Where the text went: Claude (via Warp), the clipboard for use elsewhere,
     /// or nowhere — a ⌘K check whose draft was abandoned without a send or copy.
     var destination: Destination = .claude
@@ -42,6 +43,15 @@ struct ComposerSend {
     func payload(tagging: Bool = SendTags.isOn()) -> String {
         tagging ? marker + text : text
     }
+}
+
+/// What became of a send, so the composer knows whether to let go of the text.
+enum SendOutcome {
+    case sent
+    /// Not sent: the prompt is on the clipboard for the user to paste.
+    case copied
+    /// Nothing happened; the composer keeps the text.
+    case failed
 }
 
 /// The "Tag sends for the learning log" setting: whether sends to Warp carry the

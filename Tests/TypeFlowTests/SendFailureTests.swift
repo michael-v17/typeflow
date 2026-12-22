@@ -32,7 +32,7 @@ final class SendFailureTests: XCTestCase {
 
     func testComposerKeepsTheTextAndOffersCopy() {
         _ = NSApplication.shared
-        let window = ComposerWindow { _ in false }
+        let window = ComposerWindow { _ in .failed }
         window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         window.textView.string = "Rename the helper"
 
@@ -40,6 +40,9 @@ final class SendFailureTests: XCTestCase {
         XCTAssertEqual(window.textView.string, "Rename the helper")
         XCTAssertEqual(window.sendFailureShown?.message, "Couldn't open Warp's input — text kept")
         XCTAssertEqual(window.sendFailureShown?.copyVisible, true)
+
+        window.showSendFailure("Rename the helper", message: ComposerWindow.pastedInTmuxMessage, activate: false)
+        XCTAssertEqual(window.sendFailureShown?.message, "In tmux, not submitted — check there")
 
         // Editing the kept text clears the message.
         window.textView.insertText("!", replacementRange: NSRange(location: 17, length: 0))

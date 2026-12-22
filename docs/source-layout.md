@@ -25,6 +25,7 @@ What each file in `Sources/TypeFlow/` does. The overview and the diagram are in 
 | `GhostCompleter.swift` | **Dormant** — on-device Foundation Models phrase completion |
 | `WarpInjector.swift` | The send path — keystroke synthesis into Warp's Rich Input |
 | `RichInputCheck.swift` | Confirms ⌃G opened Rich Input before anything is pasted |
+| `TmuxSender.swift` | Sends to a `claude` inside tmux through tmux itself, and decides when that's safe |
 | `WarpInspector.swift` | Reads Warp's focused-window title for session-following |
 | `ProcessWatcher.swift` | `libproc` detection of `claude` sessions (adaptive polling) |
 | `HotKey.swift` | Carbon hotkeys (⌥Space and the any-app shortcut table), and the double-tapped ⌥ ⌥ |

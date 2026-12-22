@@ -63,7 +63,7 @@ final class ComposerTypingTests: XCTestCase {
 
     func testTypingFixesOnlyTheUnambiguousList() {
         _ = NSApplication.shared
-        let window = ComposerWindow { _ in true }
+        let window = ComposerWindow { _ in .sent }
         window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         window.makeFirstResponder(window.textView)
 
@@ -85,7 +85,7 @@ final class ComposerTypingTests: XCTestCase {
 
     func testMixedSpanishDraftStillFixesContractions() {
         _ = NSApplication.shared
-        let window = ComposerWindow { _ in true }
+        let window = ComposerWindow { _ in .sent }
         window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         window.makeFirstResponder(window.textView)
 

@@ -108,7 +108,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     private var contextExtraHeight: CGFloat = 0
     private static let contextMaxTextHeight: CGFloat = 90
     /// Returns true if the send succeeded; on false the composer keeps its text.
-    private var onSubmit: ((ComposerSend) -> Bool)?
+    private var onSubmit: ((ComposerSend) -> SendOutcome)?
     private let textDelegate = ComposerTextDelegate()
 
     /// Called when the composer is shown / hidden, so the app can speed up or
@@ -182,7 +182,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     private var tabNames: [pid_t: String] = [:]
     private var followTimer: Timer?
 
-    init(onSubmit: @escaping (ComposerSend) -> Bool) {
+    init(onSubmit: @escaping (ComposerSend) -> SendOutcome) {
         self.onSubmit = onSubmit
         // .titled (not .borderless) — Apple Intelligence's inline prediction
         // service appears to require a titled-window class to attach the
@@ -1967,12 +1967,17 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         }
     }
 
+    /// tmux took the paste but not Enter: the prompt is already in the pane.
+    static let pastedInTmuxMessage = "In tmux, not submitted — check there"
+    static let copyFailedMessage = "Couldn't copy — text kept"
+
     /// A send stopped before anything was pasted (Warp's Rich Input didn't open):
     /// the draft stays, the footer says so, and Copy offers the text. Warp has
     /// focus after ⌃G, so the composer comes back to the front.
-    func showSendFailure(_ text: String, activate: Bool = true) {
+    func showSendFailure(_ text: String, message: String = WarpInjector.InjectError.richInputMessage,
+                         activate: Bool = true) {
         failedSendText = text
-        hintLabel.stringValue = WarpInjector.InjectError.richInputMessage
+        hintLabel.stringValue = message
         hintLabel.textColor = .systemRed
         sendFailCopyButton.isHidden = false
         sendFailCopyWidth.isActive = false
@@ -2008,14 +2013,19 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         flashHint("✓ Copied — paste it anywhere with ⌘V")
     }
 
+    /// Enter in a tmux tab TypeFlow can't identify for certain (`TmuxSender`).
+    static let copiedForTmuxMessage = "✓ Copied, not sent — ⌘V in tmux"
+
     /// Briefly replace the footer hint with a confirmation, then restore it.
-    private func flashHint(_ message: String, color: NSColor = .systemGreen) {
+    private func flashHint(_ message: String, color: NSColor = .systemGreen, seconds: TimeInterval = 2,
+                           then done: (() -> Void)? = nil) {
         hintLabel.stringValue = message
         hintLabel.textColor = color
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             guard let self, self.hintLabel.stringValue == message else { return }
             self.hintLabel.textColor = .tertiaryLabelColor
             self.hintLabel.stringValue = self.coachHint
+            done?()
         }
     }
 
@@ -2040,10 +2050,18 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         // If the send failed (e.g. Warp not running), keep the text and the
         // window so the user doesn't lose their prompt.
         speaker.stop()
-        guard onSubmit?(send) == true else { return }
+        let outcome = onSubmit?(send) ?? .failed
+        guard outcome != .failed else { return }
         unsentChecks[checkKey] = nil
         clear()
-        if keepOpen {
+        if outcome == .copied {
+            // Warp keeps the focus, so ⌘V lands there. The composer stays long
+            // enough to say the prompt wasn't sent.
+            flashHint(Self.copiedForTmuxMessage, seconds: 4) { [weak self] in
+                guard let self, !self.keepOpen, !self.isKeyWindow, self.textView.string.isEmpty else { return }
+                self.hide()
+            }
+        } else if keepOpen {
             // The send activates Warp; re-focus the composer once it has landed
             // so the next prompt can be typed right away.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
