@@ -13,7 +13,8 @@ struct ComposerSend {
     /// True when `text` is the coach's correction/translation rather than the draft.
     let corrected: Bool
     /// The Claude session's folder, when known (nil for a clipboard copy).
-    let cwd: String?
+    /// A tmux send sets the folder of the claude it actually reaches.
+    var cwd: String?
     /// Where the text went: Claude (via Warp), the clipboard for use elsewhere,
     /// or nowhere — a ⌘K check whose draft was abandoned without a send or copy.
     var destination: Destination = .claude

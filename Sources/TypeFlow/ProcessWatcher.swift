@@ -20,7 +20,13 @@ struct ClaudeSession: Equatable {
 }
 
 final class ProcessWatcher {
-    private(set) var sessions: [ClaudeSession] = []
+    /// Replaced on `queue`, read from the main thread.
+    private(set) var sessions: [ClaudeSession] {
+        get { lock.withLock { latest } }
+        set { lock.withLock { latest = newValue } }
+    }
+    private var latest: [ClaudeSession] = []
+    private let lock = NSLock()
     private var timer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "typeflow.processwatcher")
     var onChange: (([ClaudeSession]) -> Void)?
@@ -167,6 +173,14 @@ final class ProcessWatcher {
         let n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
         guard n == size else { return nil }
         return info
+    }
+
+    /// Whether this claude is running right now and owns its terminal, so what is
+    /// typed there reaches it — not the shell of a suspended (⌃Z) or closed claude.
+    static func isInForeground(_ session: ClaudeSession) -> Bool {
+        guard let path = executablePath(pid: session.pid), isClaudeBinary(path: path),
+              let info = bsdInfo(pid: session.pid), ttyPath(from: info) == session.ttyPath else { return false }
+        return info.pbi_pgid != 0 && info.pbi_pgid == info.e_tpgid
     }
 
     static func workingDirectory(pid: pid_t) -> String? {

@@ -17,6 +17,9 @@ enum TmuxSender {
         let paneTTY: String
         /// The window title tmux gives this terminal; nil when `set-titles` is off.
         let title: String?
+        let sessionName: String
+        /// The title claude set inside the pane.
+        let paneTitle: String
         /// Where `tmux` was launched — the folder Warp has on record for its tab.
         let cwd: String?
     }
@@ -24,8 +27,8 @@ enum TmuxSender {
     enum Route: Equatable {
         /// Not a tmux tab: send through Warp's Rich Input.
         case richInput
-        /// The front tab shows this pane, and claude is running in it.
-        case pane(String)
+        /// The front tab shows this pane, and this claude is what it is running.
+        case pane(String, ClaudeSession)
         /// The front tab is, or may be, tmux, but which claude is not certain.
         case unclear
     }
@@ -33,29 +36,42 @@ enum TmuxSender {
     // MARK: - Routing
 
     /// `paneTTYs`: every tmux pane's tty, to tell claude sessions inside tmux
-    /// from those running directly in a Warp tab.
+    /// from those running directly in a Warp tab. `isForeground`: whether typing
+    /// in that session's terminal reaches claude (`ProcessWatcher.isInForeground`).
     static func route(windowTitle: String?, tabCwd: String?, clients: [Client],
-                      paneTTYs: Set<String>, sessions: [ClaudeSession]) -> Route {
+                      paneTTYs: Set<String>, sessions: [ClaudeSession],
+                      isForeground: (ClaudeSession) -> Bool) -> Route {
         guard !clients.isEmpty else { return .richInput }
 
-        // The title is live and names the tmux session, so a match is proof.
+        // The title is live. A match is proof when only tmux could have written it.
         let shown = normalize(windowTitle)
-        if !shown.isEmpty {
-            let panes = clients.filter { normalize($0.title) == shown }.map { ($0.paneID, $0.paneTTY) }
-            if let first = panes.first {
-                let one = panes.allSatisfy { $0.0 == first.0 }
-                return one && sessions.contains { $0.ttyPath == first.1 } ? .pane(first.0) : .unclear
-            }
+        let matches = shown.isEmpty ? [] : clients.filter { normalize($0.title) == shown }
+        if let first = matches.first {
+            guard matches.allSatisfy({ $0.paneID == first.paneID && isDistinctive($0) }),
+                  let session = sessions.first(where: { $0.ttyPath == first.paneTTY }),
+                  isForeground(session) else { return .unclear }
+            return .pane(first.paneID, session)
         }
 
         // No title match. The folder can only raise a doubt, never settle it: a
         // tmux tab and an ordinary claude tab are often open in the same folder.
-        guard let tabCwd else { return .richInput }
-        let sameFolder = clients.filter { samePath($0.cwd, tabCwd) }
-        if sameFolder.isEmpty { return .richInput }
-        let titlesTellApart = sameFolder.allSatisfy { !normalize($0.title).isEmpty } && !shown.isEmpty
-        let plainClaude = sessions.contains { !paneTTYs.contains($0.ttyPath) && samePath($0.cwd, tabCwd) }
+        // A folder that couldn't be read is no evidence of a different one.
+        let maybeFront = clients.filter { $0.cwd == nil || tabCwd == nil || samePath($0.cwd, tabCwd) }
+        if maybeFront.isEmpty { return .richInput }
+        let titlesTellApart = maybeFront.allSatisfy { !normalize($0.title).isEmpty } && !shown.isEmpty
+        let plainClaude = sessions.contains {
+            !paneTTYs.contains($0.ttyPath) && (tabCwd == nil || samePath($0.cwd, tabCwd))
+        }
         return titlesTellApart && plainClaude ? .richInput : .unclear
+    }
+
+    /// Whether the title names both the tmux session and what runs in it, as
+    /// tmux's own default does. A custom `#T` or `#S` could equal the title of an
+    /// ordinary tab (claude's summary, a folder's name), so it proves nothing.
+    private static func isDistinctive(_ c: Client) -> Bool {
+        let title = normalize(c.title), session = normalize(c.sessionName), pane = normalize(c.paneTitle)
+        return !session.isEmpty && !pane.isEmpty && title.contains(session) && title.contains(pane)
+            && title.count > max(session.count, pane.count)
     }
 
     /// Letters and digits only: claude's title starts with a spinner that changes
@@ -65,8 +81,9 @@ enum TmuxSender {
     }
 
     /// macOS paths ignore case, and Warp records them as they were typed.
-    private static func samePath(_ a: String?, _ b: String) -> Bool {
-        a?.caseInsensitiveCompare(b) == .orderedSame
+    private static func samePath(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return false }
+        return a.caseInsensitiveCompare(b) == .orderedSame
     }
 
     // MARK: - Reading tmux
@@ -80,7 +97,8 @@ enum TmuxSender {
                           tabCwd: WarpInspector.activeTab()?.cwd,
                           clients: clients,
                           paneTTYs: Set(panes.split(separator: "\n").map(String.init)),
-                          sessions: sessions)
+                          sessions: sessions,
+                          isForeground: ProcessWatcher.isInForeground)
         if ProcessInfo.processInfo.environment["TYPEFLOW_DEBUG"] == "1" {
             fputs("TypeFlow: tmux route=\(route) clients=\(clients.count)\n", stderr)
         }
@@ -90,18 +108,34 @@ enum TmuxSender {
     /// `#{client_termtype}` is what the terminal calls itself ("Warp(v0.…)").
     static let clientFormat = "#{client_pid}|#{pane_id}|#{pane_tty}|#{set-titles}|#{client_termtype}|#{T:set-titles-string}"
 
+    /// Read apart from `clientFormat`: both end in free text. No session name has a ":".
+    static let nameFormat = "#{client_pid}:#{session_name}:#{pane_title}"
+
     private static func clients() -> [Client] {
-        (run(["list-clients", "-F", clientFormat]) ?? "").split(separator: "\n").compactMap {
-            parseClient(String($0), cwd: ProcessWatcher.workingDirectory(pid:))
+        guard let list = run(["list-clients", "-F", clientFormat]), !list.isEmpty else { return [] }
+        let names = parseNames(run(["list-clients", "-F", nameFormat]) ?? "")
+        return list.split(separator: "\n").compactMap {
+            parseClient(String($0), names: names, cwd: ProcessWatcher.workingDirectory(pid:))
         }
     }
 
+    static func parseNames(_ output: String) -> [pid_t: (session: String, pane: String)] {
+        var names: [pid_t: (session: String, pane: String)] = [:]
+        for line in output.split(separator: "\n") {
+            let f = line.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            if f.count == 3, let pid = pid_t(f[0]) { names[pid] = (f[1], f[2]) }
+        }
+        return names
+    }
+
     /// nil for a malformed line, or a client in a terminal that isn't Warp.
-    static func parseClient(_ line: String, cwd: (pid_t) -> String?) -> Client? {
+    static func parseClient(_ line: String, names: [pid_t: (session: String, pane: String)],
+                            cwd: (pid_t) -> String?) -> Client? {
         let f = line.split(separator: "|", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
         guard f.count == 6, let pid = pid_t(f[0]), f[1].hasPrefix("%"),
               f[4].isEmpty || f[4].hasPrefix("Warp") else { return nil }
-        return Client(paneID: f[1], paneTTY: f[2], title: f[3] == "1" ? f[5] : nil, cwd: cwd(pid))
+        return Client(paneID: f[1], paneTTY: f[2], title: f[3] == "1" ? f[5] : nil,
+                      sessionName: names[pid]?.session ?? "", paneTitle: names[pid]?.pane ?? "", cwd: cwd(pid))
     }
 
     // MARK: - Sending
@@ -109,20 +143,29 @@ enum TmuxSender {
     /// Time for claude to take the paste in before Enter.
     private static let postPasteMicros: UInt32 = 300_000
 
-    /// Pastes `text` into the pane and submits it. False when tmux refused.
+    enum Delivery {
+        case submitted
+        /// The prompt is in the pane, but Enter wasn't confirmed: pasting it again
+        /// would double it.
+        case pasted
+        /// Nothing reached the pane.
+        case failed
+    }
+
+    /// Pastes `text` into the pane and submits it.
     /// `server` picks another tmux server (tests use a throwaway one).
-    static func send(_ text: String, to pane: String, server: [String] = []) -> Bool {
-        let buffer = "typeflow"
+    static func send(_ text: String, to pane: String, server: [String] = []) -> Delivery {
+        let buffer = "typeflow-\(UUID().uuidString)" // tmux shares buffers between all its clients
         // A pane scrolled back (copy mode) would take Enter as a copy-mode key.
         guard run(server + ["copy-mode", "-q", "-t", pane]) != nil,
-              run(server + ["load-buffer", "-b", buffer, "-"], input: text) != nil else { return false }
+              run(server + ["load-buffer", "-b", buffer, "-"], input: text) != nil else { return .failed }
         // -p: bracketed, so new lines don't submit. -r: keep them as they are.
         guard run(server + ["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", pane]) != nil else {
-            _ = run(server + ["delete-buffer", "-b", buffer])
-            return false
+            run(server + ["delete-buffer", "-b", buffer])
+            return .failed
         }
         usleep(postPasteMicros)
-        return run(server + ["send-keys", "-t", pane, "Enter"]) != nil
+        return run(server + ["send-keys", "-t", pane, "Enter"]) != nil ? .submitted : .pasted
     }
 
     /// GUI apps get a minimal PATH, so look where the package managers install it.

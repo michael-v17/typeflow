@@ -1967,12 +1967,17 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         }
     }
 
+    /// tmux took the paste but not Enter: the prompt is already in the pane.
+    static let pastedInTmuxMessage = "In tmux, not submitted — check there"
+    static let copyFailedMessage = "Couldn't copy — text kept"
+
     /// A send stopped before anything was pasted (Warp's Rich Input didn't open):
     /// the draft stays, the footer says so, and Copy offers the text. Warp has
     /// focus after ⌃G, so the composer comes back to the front.
-    func showSendFailure(_ text: String, activate: Bool = true) {
+    func showSendFailure(_ text: String, message: String = WarpInjector.InjectError.richInputMessage,
+                         activate: Bool = true) {
         failedSendText = text
-        hintLabel.stringValue = WarpInjector.InjectError.richInputMessage
+        hintLabel.stringValue = message
         hintLabel.textColor = .systemRed
         sendFailCopyButton.isHidden = false
         sendFailCopyWidth.isActive = false

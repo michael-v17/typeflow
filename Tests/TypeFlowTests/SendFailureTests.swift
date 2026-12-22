@@ -41,6 +41,9 @@ final class SendFailureTests: XCTestCase {
         XCTAssertEqual(window.sendFailureShown?.message, "Couldn't open Warp's input — text kept")
         XCTAssertEqual(window.sendFailureShown?.copyVisible, true)
 
+        window.showSendFailure("Rename the helper", message: ComposerWindow.pastedInTmuxMessage, activate: false)
+        XCTAssertEqual(window.sendFailureShown?.message, "In tmux, not submitted — check there")
+
         // Editing the kept text clears the message.
         window.textView.insertText("!", replacementRange: NSRange(location: 17, length: 0))
         XCTAssertNil(window.sendFailureShown)

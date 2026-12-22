@@ -228,11 +228,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch TmuxSender.currentRoute(sessions: watcher.sessions) {
         case .richInput:
             break
-        case .pane(let pane):
-            guard TmuxSender.send(send.payload(), to: pane) else { return copyForTmux(send) }
-            WingmanEnglishLog.record(send)
-            WarpInjector.activateWarp()
-            return .sent
+        case .pane(let pane, let session):
+            var send = send
+            send.cwd = session.cwd
+            switch TmuxSender.send(send.payload(), to: pane) {
+            case .submitted:
+                WingmanEnglishLog.record(send)
+                WarpInjector.activateWarp()
+                return .sent
+            case .pasted:
+                NSSound.beep()
+                composer.showSendFailure(send.text, message: ComposerWindow.pastedInTmuxMessage)
+                return .failed
+            case .failed:
+                return copyForTmux(send)
+            }
         case .unclear:
             return copyForTmux(send)
         }
@@ -271,7 +281,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func copyForTmux(_ send: ComposerSend) -> SendOutcome {
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(send.payload(), forType: .string)
+        guard pb.setString(send.payload(), forType: .string) else {
+            NSSound.beep()
+            composer.showSendFailure(send.text, message: ComposerWindow.copyFailedMessage)
+            return .failed
+        }
         WingmanEnglishLog.record(send)
         WarpInjector.activateWarp()
         return .copied
