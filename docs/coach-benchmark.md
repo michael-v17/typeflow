@@ -14,6 +14,35 @@ No Apple provider. **Update 2026-10-08:** a Claude fallback was added for when t
 runs low — the composer's `⌘K` picker → a Claude account (or Antigravity · Gemini 3.8 Flash, spot-checked: 10–25 s, same miss on the broken question). The owner picked Haiku 5.5 at medium for the quick
 check (Sonnet 5.5 low for ⌘K again); Luna stays the default.
 
+## 2026-12-22 — Codex Fast mode, GPT-6.2 Sol
+
+**Decision: run Luna and Terra in Codex's Fast mode. Don't add GPT-6.2 Sol.** The ⌘K-again model
+(`gpt-6-sol`) stays on the standard tier.
+
+TypeFlow disables every optional Codex feature to keep the prompt small, and that list included
+`fast_mode`, without which Codex ignores the faster tier. Fast needs both: `-c service_tier=priority`
+and `fast_mode` left on. Median seconds (slowest):
+
+| Config | Spanish, 10 runs | English, 12 runs |
+|---|---|---|
+| Luna low | 5.1 (27.6) | 7.9 (8.7) |
+| **Luna low, Fast** | **4.3 (5.0)** | **6.6 (36.9)** |
+| Terra medium | 6.2 (7.6), 20 runs | 10.2 (10.7) |
+| **Terra medium, Fast** | **3.9 (4.6), 20 runs** | **5.2 (6.5)** |
+| Terra low, Fast | 3.6 (4.0) | — |
+| Sol 6.2 low | 7.1 (53.1) | — |
+| Sol 6.2 low, Fast | 5.7 (49.9), 20 runs | — |
+
+- Fast didn't change the answers: about the same scores and number of fixes on the English drafts.
+- **Sol 6.2** was slower and stalled at ~50 s in 3 of 30 runs. It also rewrites more freely.
+- **Terra low** saves 0.3 s more, but one run turned an agreement into a conditional. Medium stays.
+- **Plan usage.** Codex's model list says "increased usage" for Sol's Fast tier and not for Luna's or
+  Terra's. Not checked against the plan's real usage.
+- **Translation only:** a two-line prompt with no schema took 3.0 s on Terra low, Fast, and kept the
+  meaning in 10 of 10 runs. Not built.
+- The configs ran at the same time, so compare rows within a column, not with older tables. Rerun:
+  `python3 -I scripts/coach-bench/bench.py luna luna-fast terra-medium terra-medium-fast`.
+
 ## 2026-10-26 — GPT-6.1 Terra
 
 **Decision: add `gpt-6.1-terra` at medium effort as a second Codex row in the ⌘K picker; Luna stays the default.**
