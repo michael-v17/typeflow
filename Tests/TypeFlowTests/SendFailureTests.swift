@@ -32,7 +32,7 @@ final class SendFailureTests: XCTestCase {
 
     func testComposerKeepsTheTextAndOffersCopy() {
         _ = NSApplication.shared
-        let window = ComposerWindow { _ in false }
+        let window = ComposerWindow { _ in .failed }
         window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
         window.textView.string = "Rename the helper"
 

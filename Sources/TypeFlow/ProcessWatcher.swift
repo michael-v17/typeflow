@@ -169,7 +169,7 @@ final class ProcessWatcher {
         return info
     }
 
-    private static func workingDirectory(pid: pid_t) -> String? {
+    static func workingDirectory(pid: pid_t) -> String? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
         let n = proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size)

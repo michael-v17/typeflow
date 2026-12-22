@@ -44,6 +44,15 @@ struct ComposerSend {
     }
 }
 
+/// What became of a send, so the composer knows whether to let go of the text.
+enum SendOutcome {
+    case sent
+    /// Not sent: the prompt is on the clipboard for the user to paste.
+    case copied
+    /// Nothing happened; the composer keeps the text.
+    case failed
+}
+
 /// The "Tag sends for the learning log" setting: whether sends to Warp carry the
 /// provenance prefixes (`ComposerSend.marker`). Off unless set — only someone
 /// running wingman-english's capture hook needs them. Turn on with the ⋯ menu or

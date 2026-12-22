@@ -148,6 +148,13 @@ enum WarpInjector {
         }
     }
 
+    /// Brings Warp to the front without typing anything (tmux sends and copies).
+    static func activateWarp() {
+        guard let warp = findWarp() else { return }
+        NSApp.yieldActivation(to: warp)
+        warp.activate(options: [])
+    }
+
     // MARK: - Helpers
 
     static func waitForModifierRelease() {

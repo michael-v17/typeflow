@@ -14,6 +14,8 @@ Fixed as you type, on a word boundary, in any draft language: `dont`, `doesnt`, 
 
 ↵ hands the prompt to Warp's Rich Input in the focused tab, which submits it to `claude`. Nothing is pasted until Warp confirms Rich Input opened. If it doesn't open, nothing is typed anywhere: the composer keeps the text and shows **"Couldn't open Warp's input — text kept"** with a **Copy** button.
 
+**claude inside tmux:** Warp doesn't recognize claude there, so ⌃G would open claude's external editor (vi) instead of Rich Input. TypeFlow gives the prompt to tmux instead, which pastes and submits it in the pane that the front tab shows. Your pasteboard isn't touched. If it isn't certain which claude is in front, nothing is sent: the prompt is copied, Warp comes to the front, and the footer says **"✓ Copied, not sent — ⌘V in tmux"**. The front tab is recognized by the window title tmux sets, so keep tmux's `set-titles` on; with it off you always get the copy. Only tmux's default server is seen (not `tmux -L`).
+
 ## On-device suggestions
 
 While you pause on an English draft, Apple's on-device model (Foundation Models) lists grammar and word-form fixes under the text, each with **Fix** (or **Fix all**). Nothing is applied until you click. Fixes land on whole words only, and a plural noun isn't made singular unless the sentence calls for it.
