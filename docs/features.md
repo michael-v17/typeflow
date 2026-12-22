@@ -24,6 +24,8 @@ While you pause on an English draft, Apple's on-device model (Foundation Models)
 
 Checks the draft before you send: a score, grammar and usage fixes with a one-click corrected version (tracked as editable colored changes), and why each mistake happened, including when it comes from Spanish. It also catches single-word Spanish false friends used with their Spanish meaning (actually = actualmente, eventually = eventualmente, assist = asistir, …). Runs through **your own** `codex`, `claude` or `agy` CLI; which model runs it by default was [measured](coach-benchmark.md). Optional — everything else works without it.
 
+A draft that is mostly Spanish is only translated, which is faster. Press ⌘K again for the full version with the explanation.
+
 **Explanations on the right** (⋯ menu, off by default): the draft and the corrected version stay on the left, and the changes, the tip and the focus go in a column beside them, so a wide, low window shows it all. Under 700 points wide, everything stays in one column.
 
 ## Reply mode

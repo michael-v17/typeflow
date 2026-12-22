@@ -21,7 +21,7 @@ final class CoachFilesTests: XCTestCase {
             XCTAssertTrue(text.contains("eventually = eventualmente"), prompt)
             XCTAssertTrue(text.contains("assist = asistir"), prompt)
         }
-        for schema in ["schema.json", "reply-schema.json"] {
+        for schema in ["schema.json", "reply-schema.json", "translate-schema.json"] {
             let data = try Data(contentsOf: dir.appendingPathComponent(schema))
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             XCTAssertEqual(json?["type"] as? String, "object", schema)

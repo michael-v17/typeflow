@@ -1723,7 +1723,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         switch coachState {
         case nil:
             break
-        case .loading(_, let deep):
+        case .loading(let draft, let deep):
             let spinner = NSProgressIndicator()
             spinner.style = .spinning
             spinner.controlSize = .small
@@ -1731,6 +1731,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             let model = CoachProvider.displayName(model: deep ? CoachProvider.current.deepModel
                                                               : CoachProvider.current.quickModel)
             let doing = liveContext != nil ? (deep ? "Rewriting your reply more naturally" : "Drafting your reply")
+                : EnglishCoach.translatesOnly(draft, deep: deep, isReply: false) ? "Translating"
                 : (deep ? "Rewriting more naturally" : "Checking your English")
             let label = coachLabel("\(doing) with \(model)…", size: 12, color: .secondaryLabelColor)
             let row = NSStackView(views: [spinner, label])
@@ -1739,10 +1740,10 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         case .failed(let message):
             rows.append(coachLabel("Couldn't check: \(message)", size: 12, color: .systemRed, width: width))
         case .result(let r, let draft):
-            // A clean draft has nothing to explain, so it keeps the full width.
-            let clean = r.isClean(for: draft)
-            rows += coachRows(r, draft: draft, width: clean ? width : mainColumn)
-            if !clean { side = explanationRows(r, width: sideColumn) }
+            // With nothing to explain, the result keeps the full width.
+            let bare = r.isClean(for: draft) || r.isBareTranslation
+            rows += coachRows(r, draft: draft, width: bare ? width : mainColumn)
+            if !bare { side = explanationRows(r, width: sideColumn) }
             if !split {
                 rows += side
                 side = []
