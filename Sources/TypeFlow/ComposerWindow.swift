@@ -32,6 +32,16 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     private let coachScroll = NSScrollView()
     private let coachStack = NSStackView()
     private var coachPanelHeight: NSLayoutConstraint!
+    /// "Explanations on the right": what explains the correction (changes, tip,
+    /// focus) in a column beside the draft and the corrected text, not under them.
+    private let sideScroll = NSScrollView()
+    private let sideStack = NSStackView()
+    private let sideDivider = NSView()
+    private var sideWidth: NSLayoutConstraint!
+    private var sideGap: NSLayoutConstraint!
+    /// What each column needs, for `fitCoachHeight`.
+    private var coachContentHeight: CGFloat = 0
+    private var sideContentHeight: CGFloat = 0
     /// The text area's height — the base the panels add to. It hugs the draft
     /// (`fitTextHeight`): 3 lines when empty, up to `maxTextHeight`, then it scrolls.
     private var scrollHeight: NSLayoutConstraint!
@@ -125,6 +135,17 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         get { (UserDefaults.standard.object(forKey: Self.keepOpenKey) as? Bool) ?? true }
         set { UserDefaults.standard.set(newValue, forKey: Self.keepOpenKey) }
     }
+
+    private static let sideExplanationsKey = "TypeFlowExplanationsOnRight"
+    /// On: a wide window uses its width — see `sideScroll`. Persisted; default off.
+    var sideExplanations: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.sideExplanationsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.sideExplanationsKey) }
+    }
+    /// Narrower than this, two columns would be too thin to read: one is used.
+    private static let sideMinWindowWidth: CGFloat = 700
+    private static let sideShare: CGFloat = 0.42
+    private static let sideGutter: CGFloat = 32
 
     private static let allDesktopsKey = "TypeFlowAllDesktops"
     /// On: the composer is on every desktop (Space) and stays where it was put —
@@ -278,6 +299,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         let delta = target - textHeight
         scrollHeight.constant = target
         if abs(delta) > 0.5 { growWindow(by: delta) }
+        fitCoachHeight() // the right column runs beside the text area
         // It all fits: undo the scroll the text view made to show the caret.
         if content <= maxTextHeight, let scroll = textView.enclosingScrollView {
             scroll.contentView.scroll(to: .zero)
@@ -297,7 +319,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             UserDefaults.standard.set(maxTextHeight, forKey: Self.textHeightKey)
         }
         UserDefaults.standard.set(frame.width, forKey: Self.widthKey)
-        fitTextHeight()
+        layoutCoach() // its rows wrap at the window's width
     }
 
     /// Default (.moveToActiveSpace): the composer floats above other windows but
@@ -520,29 +542,12 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
         // Coaching panel: a scrollable vertical stack (flipped document view so
         // content pins to the top), hidden until ⌘K.
-        coachStack.orientation = .vertical
-        coachStack.alignment = .leading
-        coachStack.spacing = 6
-        coachStack.translatesAutoresizingMaskIntoConstraints = false
-        let coachDoc = FlippedView()
-        coachDoc.translatesAutoresizingMaskIntoConstraints = false
-        coachDoc.addSubview(coachStack)
-        coachScroll.translatesAutoresizingMaskIntoConstraints = false
-        coachScroll.drawsBackground = false
-        coachScroll.hasVerticalScroller = true
-        coachScroll.autohidesScrollers = true
-        coachScroll.borderType = .noBorder
-        coachScroll.documentView = coachDoc
-        coachScroll.isHidden = true
-        NSLayoutConstraint.activate([
-            coachDoc.leadingAnchor.constraint(equalTo: coachScroll.contentView.leadingAnchor),
-            coachDoc.trailingAnchor.constraint(equalTo: coachScroll.contentView.trailingAnchor),
-            coachDoc.topAnchor.constraint(equalTo: coachScroll.contentView.topAnchor),
-            coachStack.leadingAnchor.constraint(equalTo: coachDoc.leadingAnchor),
-            coachStack.trailingAnchor.constraint(equalTo: coachDoc.trailingAnchor),
-            coachStack.topAnchor.constraint(equalTo: coachDoc.topAnchor),
-            coachStack.bottomAnchor.constraint(equalTo: coachDoc.bottomAnchor),
-        ])
+        configureCoachColumn(coachScroll, coachStack)
+        configureCoachColumn(sideScroll, sideStack)
+        sideDivider.translatesAutoresizingMaskIntoConstraints = false
+        sideDivider.wantsLayer = true
+        sideDivider.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
+        sideDivider.isHidden = true
 
         footer.addSubview(modeButton)
         footer.addSubview(sessionLabel)
@@ -560,6 +565,8 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         container.addSubview(scroll)
         container.addSubview(grammarPanel)
         container.addSubview(coachScroll)
+        container.addSubview(sideScroll)
+        container.addSubview(sideDivider)
         container.addSubview(separator)
         container.addSubview(footer)
 
@@ -632,17 +639,25 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         NSLayoutConstraint.activate([
             contextHeight, contextGap,
             scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            scroll.trailingAnchor.constraint(equalTo: coachScroll.trailingAnchor),
+            scroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
             scrollHeight,
             scroll.bottomAnchor.constraint(equalTo: grammarPanel.topAnchor, constant: -8),
 
             grammarPanel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            grammarPanel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            grammarPanel.trailingAnchor.constraint(equalTo: coachScroll.trailingAnchor),
             grammarPanel.bottomAnchor.constraint(equalTo: coachScroll.topAnchor),
 
             coachScroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            coachScroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
             coachScroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -10),
+
+            sideScroll.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 8),
+            sideScroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            sideScroll.bottomAnchor.constraint(equalTo: coachScroll.bottomAnchor),
+            sideDivider.topAnchor.constraint(equalTo: sideScroll.topAnchor),
+            sideDivider.bottomAnchor.constraint(equalTo: sideScroll.bottomAnchor),
+            sideDivider.widthAnchor.constraint(equalToConstant: 1),
+            sideDivider.trailingAnchor.constraint(equalTo: sideScroll.leadingAnchor, constant: -Self.sideGutter / 2),
 
             separator.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
             separator.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
@@ -682,6 +697,40 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         grammarPanelHeight.isActive = true
         coachPanelHeight = coachScroll.heightAnchor.constraint(equalToConstant: 0)
         coachPanelHeight.isActive = true
+        // Zero width and gap (one column) until `layoutCoach` opens it. Below the
+        // window's own resize priority, so it gives way while the user drags.
+        sideWidth = sideScroll.widthAnchor.constraint(equalToConstant: 0)
+        sideWidth.priority = NSLayoutConstraint.Priority(490)
+        sideGap = coachScroll.trailingAnchor.constraint(equalTo: sideScroll.leadingAnchor)
+        NSLayoutConstraint.activate([sideWidth, sideGap])
+    }
+
+    /// A coaching column: a scrollable vertical stack (flipped document view so
+    /// content pins to the top), hidden until ⌘K.
+    private func configureCoachColumn(_ scroll: NSScrollView, _ stack: NSStackView) {
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let doc = FlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(stack)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.documentView = doc
+        scroll.isHidden = true
+        NSLayoutConstraint.activate([
+            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: doc.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+        ])
     }
 
     // MARK: - Reply context (⌘⇧V)
@@ -1078,6 +1127,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         panelExtraHeight = h
         grammarPanelHeight.constant = h
         growWindow(by: delta)
+        fitCoachHeight()
         if Self.debug {
             fputs("TypeFlow: setPanelHeight h=\(h) delta=\(delta) frameH=\(frame.size.height) panelFrame=\(grammarPanel.frame)\n", stderr)
         }
@@ -1505,10 +1555,21 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             ],
             why: "\"Markdown\" names the format; \"a Markdown document\" names the thing you want.",
             pattern: "Ask for the thing, then the format: \"a Markdown document\".", spanishTransfer: "")
+        showCoachResult(r, draft: draft)
+    }
+
+    /// Put up a result without a model call: the demo and the layout tests.
+    func showCoachResult(_ r: CoachResult, draft: String) {
+        textView.string = draft
         coachState = .result(r, draft: draft)
         renderCoach()
     }
 
+    /// The two coaching columns' frames in the window, for tests.
+    var coachColumns: (main: NSRect, side: NSRect?, text: NSRect) {
+        let f = { (v: NSView) in v.convert(v.bounds, to: nil) }
+        return (f(coachScroll), sideScroll.isHidden ? nil : f(sideScroll), f(textView.enclosingScrollView!))
+    }
 
     private func showDemoReply() {
         setContext(ReplyContext(text: """
@@ -1645,9 +1706,19 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// Rebuild the coaching panel for `coachState`, resize the window to fit, and
     /// swap the footer hint to the keys that apply right now.
     private func renderCoach() {
-        coachStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        layoutCoach()
+        hintLabel.stringValue = coachHint
+        hintLabel.textColor = .tertiaryLabelColor // a pending "✓ Copied" flash ends here
+    }
+
+    /// The panel itself, in one column or two, wrapped at the window's width.
+    private func layoutCoach() {
         let width = max(200, frame.width - 40)
+        let split = sideExplanations && frame.width >= Self.sideMinWindowWidth
+        let sideColumn = split ? floor(width * Self.sideShare) : width
+        let mainColumn = split ? width - sideColumn - Self.sideGutter : width
         var rows: [NSView] = []
+        var side: [NSView] = []
 
         switch coachState {
         case nil:
@@ -1668,37 +1739,59 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         case .failed(let message):
             rows.append(coachLabel("Couldn't check: \(message)", size: 12, color: .systemRed, width: width))
         case .result(let r, let draft):
-            rows += coachRows(r, draft: draft, width: width)
+            // A clean draft has nothing to explain, so it keeps the full width.
+            let clean = r.isClean(for: draft)
+            rows += coachRows(r, draft: draft, width: clean ? width : mainColumn)
+            if !clean { side = explanationRows(r, width: sideColumn) }
+            if !split {
+                rows += side
+                side = []
+            } else if side.first is SeparatorLine {
+                side.removeFirst() // it parted this from the corrected text above
+            }
         }
 
         refreshCoachMarks()
-        for row in rows {
-            coachStack.addArrangedSubview(row)
-            // Full-width hairlines; constrained only once inside the stack (an
-            // anchor pair with no common ancestor throws — see populateGrammarPanel).
-            if row is SeparatorLine { row.widthAnchor.constraint(equalTo: coachStack.widthAnchor).isActive = true }
-        }
-        coachScroll.isHidden = rows.isEmpty
-        hintLabel.stringValue = coachHint
-        hintLabel.textColor = .tertiaryLabelColor // a pending "✓ Copied" flash ends here
-
-        // Measure the stack at the panel's width, cap it, and grow the window.
-        coachStack.layoutSubtreeIfNeeded()
-        let content = rows.isEmpty ? 0
-            : rows.reduce(0) { $0 + $1.fittingSize.height } + CGFloat(rows.count - 1) * coachStack.spacing
-        let h = rows.isEmpty ? 0 : min(content + 4, Self.coachMaxHeight)
-        let delta = h - coachExtraHeight
-        if abs(delta) > 0.5 {
-            coachExtraHeight = h
-            coachPanelHeight.constant = h
-            growWindow(by: delta)
-        }
-        coachScroll.documentView?.scroll(.zero)
+        coachContentHeight = fill(coachStack, in: coachScroll, with: rows)
+        sideContentHeight = fill(sideStack, in: sideScroll, with: side)
+        sideDivider.isHidden = side.isEmpty
+        sideWidth.constant = side.isEmpty ? 0 : sideColumn
+        sideGap.constant = side.isEmpty ? 0 : -Self.sideGutter
+        contentView?.layoutSubtreeIfNeeded()
+        fitTextHeight() // the draft wraps at its column's width; fits the panel too
     }
 
-    /// The "track changes" layout: header (score + what the coach understood),
-    /// the draft with its changes marked inline, one compact line per change,
-    /// the learning line, and the plan's focus.
+    /// Replaces a column's rows; returns the height they need.
+    private func fill(_ stack: NSStackView, in scroll: NSScrollView, with rows: [NSView]) -> CGFloat {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for row in rows {
+            stack.addArrangedSubview(row)
+            row.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            // Full-width hairlines; constrained only once inside the stack (an
+            // anchor pair with no common ancestor throws — see populateGrammarPanel).
+            if row is SeparatorLine { row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        }
+        scroll.isHidden = rows.isEmpty
+        stack.layoutSubtreeIfNeeded()
+        scroll.documentView?.scroll(.zero)
+        return rows.isEmpty ? 0
+            : rows.reduce(0) { $0 + $1.fittingSize.height } + CGFloat(rows.count - 1) * stack.spacing + 4
+    }
+
+    /// Size the panel under the draft, and the window with it. The right column
+    /// starts beside the draft, so the panel only makes up what that leaves short.
+    private func fitCoachHeight() {
+        let beside = scrollHeight.constant + panelExtraHeight // the 8-pt gaps cancel out
+        let h = min(max(coachContentHeight, sideContentHeight - beside, 0), Self.coachMaxHeight)
+        let delta = h - coachExtraHeight
+        guard abs(delta) > 0.5 else { return }
+        coachExtraHeight = h
+        coachPanelHeight.constant = h
+        growWindow(by: delta)
+    }
+
+    /// The "track changes" layout: header (score + what the coach understood) and
+    /// the corrected version. What explains it is in `explanationRows`.
     private func coachRows(_ r: CoachResult, draft: String, width: CGFloat) -> [NSView] {
         var rows: [NSView] = []
 
@@ -1759,7 +1852,12 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             ?? coachLabel(r.native, size: 14, weight: .medium, color: .labelColor, width: width)
         corrected.isSelectable = true
         rows.append(corrected)
+        return rows
+    }
 
+    /// One compact line per change, the learning line, and the plan's focus.
+    private func explanationRows(_ r: CoachResult, width: CGFloat) -> [NSView] {
+        var rows: [NSView] = []
         // Plan + history from wingman-english's vault (local files, no model call).
         let insights = CoachInsights.snapshot()
         if !r.fixes.isEmpty {
@@ -2212,6 +2310,8 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         }
         toggle("Keep open after sending", keepOpen, #selector(keepOpenToggled),
                tip: "Sending (↵) or copying (⌘⇧C) clears the draft without closing the composer")
+        toggle("Explanations on the right", sideExplanations, #selector(sideExplanationsToggled),
+               tip: "⌘K shows the changes and the tip beside your text instead of under it, when the window is wide enough")
         toggle("Show on all desktops", allDesktops, #selector(allDesktopsToggled),
                tip: "On every desktop, where you left it. Off: it opens centered on the desktop you're on")
         toggle("Send to Warp  (⌘T)", terminalMode, #selector(toggleTerminalMode),
@@ -2240,6 +2340,11 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
     @objc private func keepOpenToggled() {
         keepOpen.toggle()
+    }
+
+    @objc private func sideExplanationsToggled() {
+        sideExplanations.toggle()
+        layoutCoach()
     }
 
     @objc private func cutToggled() {
