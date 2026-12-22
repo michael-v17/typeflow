@@ -23,6 +23,30 @@ enum DraftLanguage: String {
         return lang == .spanish ? .spanish : .english
     }
 
+    /// Spanish enough to translate instead of coach. Stricter than `detect`, where
+    /// one accent decides: an English draft with some Spanish in it must still get
+    /// its full check, so most words have to sit in clearly Spanish sentences.
+    static func isMostlySpanish(_ text: String) -> Bool {
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        var spanish = 0, total = 0
+        tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+            let sentence = String(text[range])
+            let words = sentence.split(whereSeparator: { !$0.isLetter }).count
+            total += words
+            if spanishConfidence(sentence) >= 0.8 { spanish += words }
+            return true
+        }
+        return total >= 3 && Double(spanish) >= 0.7 * Double(total) && spanishConfidence(text) >= 0.9
+    }
+
+    private static func spanishConfidence(_ text: String) -> Double {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = [.english, .spanish]
+        recognizer.processString(text)
+        return recognizer.languageHypotheses(withMaximum: 2)[.spanish] ?? 0
+    }
+
     /// The identifier this machine's spell checker offers for the language.
     var spellLanguage: String {
         let available = NSSpellChecker.shared.availableLanguages

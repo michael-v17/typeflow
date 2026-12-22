@@ -14,6 +14,28 @@ No Apple provider. **Update 2026-10-08:** a Claude fallback was added for when t
 runs low — the composer's `⌘K` picker → a Claude account (or Antigravity · Gemini 3.8 Flash, spot-checked: 10–25 s, same miss on the broken question). The owner picked Haiku 5.5 at medium for the quick
 check (Sonnet 5.5 low for ⌘K again); Luna stays the default.
 
+## 2026-12-22 — translation only for Spanish drafts
+
+**Decision: the first ⌘K on a mostly-Spanish draft only translates it.** ⌘K again still runs the full check
+with the deeper model. Terra runs at low effort here, medium for everything else.
+
+41 real Spanish drafts, one run each, Terra in Fast mode, old and new back to back on each draft:
+
+| Terra, Fast | Median | Mean | Slowest |
+|---|---|---|---|
+| Full check, medium | 3.9 s | 5.5 s | 15.0 s |
+| **Translation only, low** | **3.1 s** | **4.6 s** | **13.7 s** |
+
+- Faster on 38 of 41. Long drafts take longest either way.
+- **Meaning:** every pair was read. The full check changed the meaning in about 4 drafts (a statement turned
+  into a question, who does what), where translation only kept it. Translation only had one clear mistake: a one-letter
+  typo translated literally. It came back in 0 of 5 reruns of the same prompt, and 0 of 5 with an added rule about typos.
+- **What it gives up:** the "Understood: …" line, the tip and the explanation, until ⌘K again.
+- **Which drafts** (`DraftLanguage.isMostlySpanish`, on-device): at least 70% of the words in clearly Spanish
+  sentences. On 263 real drafts it disagreed with the coach's own label twice, and was right both times. English with some Spanish in it keeps the full
+  check. Very short drafts ("si hazlo") may too; they still get translated, just not faster.
+- Luna, Claude and Antigravity use the same prompt; only Terra was timed.
+
 ## 2026-12-22 — Codex Fast mode, GPT-6.2 Sol
 
 **Decision: run Luna and Terra in Codex's Fast mode. Don't add GPT-6.2 Sol.** The ⌘K-again model
@@ -39,7 +61,7 @@ and `fast_mode` left on. Median seconds (slowest):
 - **Plan usage.** Codex's model list says "increased usage" for Sol's Fast tier and not for Luna's or
   Terra's. Not checked against the plan's real usage.
 - **Translation only:** a two-line prompt with no schema took 3.0 s on Terra low, Fast, and kept the
-  meaning in 10 of 10 runs. Not built.
+  meaning in 10 of 10 runs. Built since: see above.
 - The configs ran at the same time, so compare rows within a column, not with older tables. Rerun:
   `python3 -I scripts/coach-bench/bench.py luna luna-fast terra-medium terra-medium-fast`.
 
