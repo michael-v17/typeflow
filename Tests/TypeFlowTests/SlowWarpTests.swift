@@ -16,22 +16,44 @@ final class SlowWarpTests: XCTestCase {
         pb.setString(text, forType: .string)
     }
 
-    // MARK: - Did the text arrive?
+    // MARK: - Did Warp take the text?
 
-    func testPastedOnlyWhenTheTextIsThere() {
-        XCTAssertTrue(RichInputCheck.pasted("Fix the bug", before: "", after: "Fix the bug"))
-        XCTAssertFalse(RichInputCheck.pasted("Fix the bug", before: "", after: ""))
-        XCTAssertFalse(RichInputCheck.pasted("Fix the bug", before: "", after: "my old clipboard"))
-        XCTAssertFalse(RichInputCheck.pasted("Fix the bug", before: "", after: "Fix the")) // still arriving
+    private func taken(read: @escaping () -> Bool, answers: @escaping () -> Bool, limit: TimeInterval = 1.5) -> Bool {
+        let watch = WarpInjector.PasteWatch(wasRead: read, answers: answers)
+        return RichInputCheck.wait(timeout: 0.3, frozenLimit: limit, every: 0.01, watch.ask) == .yes
     }
 
-    func testPastedIgnoresHowSpacesAndLinesAreShown() {
-        XCTAssertTrue(RichInputCheck.pasted("One\n\n\tTwo  ¿qué?", before: "", after: " One\nTwo ¿qué?\n"))
+    func testTakenOnceReadByAnAnsweringWarp() {
+        XCTAssertTrue(taken(read: { true }, answers: { true }))
     }
 
-    func testTextAlreadyInTheEditorIsNoProof() {
-        XCTAssertFalse(RichInputCheck.pasted("Go on", before: "Go on", after: "Go on"))
-        XCTAssertTrue(RichInputCheck.pasted("Go on", before: "Go on", after: "Go onGo on"))
+    /// A clipboard manager read the text while Warp was frozen.
+    func testAReadDuringAFreezeIsNoProof() {
+        XCTAssertFalse(taken(read: { true }, answers: { false }, limit: 0.4))
+        let start = Date()
+        XCTAssertTrue(taken(read: { true }, answers: { Date().timeIntervalSince(start) > 0.5 }))
+        XCTAssertGreaterThan(Date().timeIntervalSince(start), 0.5)
+    }
+
+    func testNotTakenWhileNobodyReadsIt() {
+        XCTAssertFalse(taken(read: { false }, answers: { true }))
+    }
+
+    /// Two processes, like the real thing: the read is noticed, and gets the text.
+    func testAReadByAnotherAppIsNoticed() throws {
+        let borrowed = WarpInjector.Borrowed("¿qué tal? 👍🏽\nline 2", on: pb)
+        XCTAssertFalse(borrowed.wasRead)
+        let p = Process(), out = Pipe()
+        p.standardOutput = out
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-l", "JavaScript", "-e",
+                       "ObjC.import('AppKit'); $.NSPasteboard.pasteboardWithName('\(pb.name.rawValue)').stringForType('public.utf8-plain-text').js"]
+        try p.run()
+        let deadline = Date().addingTimeInterval(10)
+        while p.isRunning, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertTrue(borrowed.wasRead)
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertEqual(text.trimmingCharacters(in: .newlines), "¿qué tal? 👍🏽\nline 2")
     }
 
     // MARK: - Waiting

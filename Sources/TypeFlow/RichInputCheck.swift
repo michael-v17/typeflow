@@ -69,27 +69,9 @@ enum RichInputCheck {
         return (result == .yes, last)
     }
 
-    // MARK: - The paste
-
-    /// The text in Warp's focused editor; nil when Warp doesn't answer.
-    static func focusedText(of warp: NSRunningApplication) -> String? {
-        guard let focused = element(axApp(warp), kAXFocusedUIElementAttribute) else { return nil }
-        AXUIElementSetMessagingTimeout(focused, answerTimeout)
-        return string(focused, kAXValueAttribute)
-    }
-
-    /// Whether `text` landed in the editor. Spaces and line breaks don't count:
-    /// an editor may show them differently. `before` is what it held already.
-    static func pasted(_ text: String, before: String, after: String) -> Bool {
-        let wanted = squeeze(text)
-        guard !wanted.isEmpty else { return after != before }
-        return count(of: wanted, in: squeeze(after)) > count(of: wanted, in: squeeze(before))
-    }
-
-    private static func squeeze(_ s: String) -> String { s.filter { !$0.isWhitespace } }
-
-    private static func count(of part: String, in whole: String) -> Int {
-        whole.components(separatedBy: part).count - 1
+    /// Whether Warp is answering right now; a frozen one isn't.
+    static func answers(_ warp: NSRunningApplication) -> Bool {
+        string(axApp(warp), kAXRoleAttribute) != nil
     }
 
     // MARK: - Waiting for a Warp that may be frozen
