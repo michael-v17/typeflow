@@ -842,7 +842,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// same session.
     private func readScreenshot(_ image: CGImage) {
         let pid = currentPID
-        screenshotTask?.cancel()
+        cancelScreenshot()
         hintLabel.stringValue = "Reading the screenshot…"
         hintLabel.textColor = .secondaryLabelColor
         screenshotTask = Task { [weak self] in
@@ -863,6 +863,15 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         refreshClearButton()
     }
 
+    private func cancelScreenshot() {
+        guard let task = screenshotTask else { return }
+        task.cancel()
+        screenshotTask = nil
+        hintLabel.stringValue = coachHint
+        hintLabel.textColor = .tertiaryLabelColor
+        refreshClearButton()
+    }
+
     @objc private func removeContext() {
         setContext(nil)
         makeFirstResponder(textView)
@@ -870,6 +879,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
     /// A result was computed for the old context (or none), so it goes too.
     private func setContext(_ context: ReplyContext?) {
+        cancelScreenshot() // a newer choice wins over one still being read
         liveContext = context
         dismissCoach()
         renderContext()
@@ -971,8 +981,11 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     }
 
     /// Another draft takes the box. The undo history goes with the old one: ⌘Z must
-    /// never bring one session's text back into another's.
+    /// never bring one session's text back into another's. Nor may a screenshot still
+    /// being read, or a failed send's Copy button.
     private func replaceText(_ text: String) {
+        cancelScreenshot()
+        hideSendFailure()
         textView.undoManager?.removeAllActions()
         textView.string = text
     }
@@ -982,8 +995,6 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     @objc func clearByHand() {
         guard !clearButton.isHidden else { NSSound.beep(); return }
         speaker.stop()
-        screenshotTask?.cancel()
-        screenshotTask = nil
         if selection != nil { // text from another app: back to the session's own draft
             flushUnsentCheck(for: Self.selectionKey)
             endSelection()
@@ -1879,7 +1890,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
         if let asked = r.asked, !asked.isEmpty {
             rows.append(SeparatorLine())
-            rows.append(coachLabel("ASKED", size: 10, weight: .semibold, color: .tertiaryLabelColor))
+            rows.append(coachLabel("ASKED", size: 10, weight: .semibold, color: .secondaryLabelColor))
             for q in asked {
                 let str = NSMutableAttributedString(string: q.answered ? "✓ " : "✗ ", attributes: [
                     .font: NSFont.systemFont(ofSize: 12, weight: .bold),
@@ -1910,7 +1921,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         rows.append(SeparatorLine())
         rows.append(coachLabel(r.isReply ? (r.isTranslation ? "REPLY IN ENGLISH" : "REPLY")
                                : r.isTranslation ? "IN ENGLISH" : "CORRECTED", size: 10, weight: .semibold,
-                               color: .tertiaryLabelColor))
+                               color: .secondaryLabelColor))
         let sides = r.isTranslation ? nil : TrackChanges.sides(from: draft, to: r.native, size: 13)
         let corrected = sides.map { attributedLabel($0.corrected, width: width) }
             ?? coachLabel(r.native, size: 14, weight: .medium, color: .labelColor, width: width)
@@ -1927,7 +1938,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         let insights = CoachInsights.snapshot()
         if !r.fixes.isEmpty {
             rows.append(SeparatorLine())
-            rows.append(coachLabel("CHANGES", size: 10, weight: .semibold, color: .tertiaryLabelColor))
+            rows.append(coachLabel("CHANGES", size: 10, weight: .semibold, color: .secondaryLabelColor))
             var seenNow: [String: Int] = [:]
             for fix in r.fixes.prefix(8) {
                 // A severity dot (red mistake / yellow slip); the text itself stays neutral.
@@ -1970,7 +1981,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
         if !r.pattern.isEmpty || !r.why.isEmpty || !r.spanishTransfer.isEmpty {
             rows.append(SeparatorLine())
-            rows.append(coachLabel("MAIN LESSON", size: 10, weight: .semibold, color: .tertiaryLabelColor))
+            rows.append(coachLabel("MAIN LESSON", size: 10, weight: .semibold, color: .secondaryLabelColor))
             if !r.pattern.isEmpty {
                 rows.append(coachLabel("💡 " + r.pattern, size: 13, weight: .semibold, color: .labelColor, width: width))
             }
@@ -1978,8 +1989,8 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
                 rows.append(coachLabel(r.why, size: 12, color: TrackChanges.whyColor, width: width))
             }
             if !r.spanishTransfer.isEmpty {
-                rows.append(coachLabel("From Spanish: " + r.spanishTransfer, size: 11,
-                                       color: .tertiaryLabelColor, width: width))
+                rows.append(coachLabel("From Spanish: " + r.spanishTransfer, size: 12,
+                                       color: TrackChanges.whyColor, width: width))
             }
         }
         if let insights, !insights.targetForms.isEmpty {

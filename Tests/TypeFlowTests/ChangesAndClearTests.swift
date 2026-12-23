@@ -63,6 +63,31 @@ final class ChangesAndClearTests: XCTestCase {
         XCTAssertEqual(TrackChanges.beforeAfter("theft", "test", size: 12).string, "theft  →  test")
     }
 
+    func testAnAccentTypedAsItsOwnCharacterIsNotAChange() throws {
+        let sides = try XCTUnwrap(TrackChanges.sides(from: "cafe\u{301} are ❤️ok", to: "café is ❤️ok", size: 12))
+        for (side, word, color) in [(sides.mine, "caf", NSColor.labelColor), (sides.mine, "are", TrackChanges.wrongColor),
+                                    (sides.corrected, "caf", .labelColor), (sides.corrected, "is", .systemGreen),
+                                    (sides.corrected, "ok", .labelColor)] {
+            let at = (side.string as NSString).range(of: word).location
+            XCTAssertEqual(side.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor, color, word)
+        }
+    }
+
+    /// A failed send's Copy button holds that draft's text: it goes when the draft does.
+    func testAFailedSendsCopyDoesNotOutliveItsDraft() {
+        let a = ClaudeSession(pid: 900_001, ttyPath: "/dev/ttys901", cwd: "/tmp/a", startTime: 1)
+        let b = ClaudeSession(pid: 900_002, ttyPath: "/dev/ttys902", cwd: "/tmp/b", startTime: 2)
+        window.setSessions([a], targetPID: nil)
+        window.textView.insertText("from session a", replacementRange: NSRange(location: 0, length: 0))
+        window.showSendFailure("from session a", activate: false)
+        XCTAssertNotNil(window.sendFailureShown)
+        window.setSessions([a, b], targetPID: nil) // a new session takes the box
+        XCTAssertEqual(window.textView.string, "")
+        XCTAssertNil(window.sendFailureShown)
+        window.textView.undoManager?.undo()
+        XCTAssertEqual(window.textView.string, "")
+    }
+
     func testALongChangeMovesTheCorrectionToItsOwnLine() {
         XCTAssertEqual(TrackChanges.beforeAfter("some days ago", "a few days ago", size: 12, width: 60).string,
                        "some days ago\n→  a few days ago")

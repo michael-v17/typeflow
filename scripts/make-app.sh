@@ -33,6 +33,7 @@ BIN=".build/$CONFIG/TypeFlow"
 
 # In .build, a hidden folder Spotlight skips: only the installed app shows in search.
 APP=".build/TypeFlow.app"
+rm -rf TypeFlow.app # where this script used to build it
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/TypeFlow"

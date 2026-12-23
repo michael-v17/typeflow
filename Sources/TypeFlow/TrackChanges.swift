@@ -205,8 +205,9 @@ enum TrackChanges {
         return ranges
     }
 
+    /// `\p{M}`: an accent typed as its own character stays with its letter.
     private static func tokenRanges(_ s: String) -> [(String, NSRange)] {
-        let pattern = #"[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]"#
+        let pattern = #"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’\-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*|[^\s\p{L}\p{N}]"#
         guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
         let ns = s as NSString
         return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { (ns.substring(with: $0.range), $0.range) }
@@ -215,10 +216,7 @@ enum TrackChanges {
     /// Words (keeping contractions and hyphenated words whole) and single
     /// punctuation marks; whitespace is dropped and re-inserted on render.
     private static func tokens(_ s: String) -> [String] {
-        let pattern = #"[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]"#
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let ns = s as NSString
-        return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) }
+        tokenRanges(s).map(\.0)
     }
 
     /// Longest-common-subsequence diff; deletions are emitted before insertions
