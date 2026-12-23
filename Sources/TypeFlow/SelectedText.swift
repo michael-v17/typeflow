@@ -79,12 +79,21 @@ enum SelectedText {
     /// ⌘C into the front app, read what it copied, then restore the clipboard
     /// (every item and type, so a copied image survives too).
     private static func copyFromFrontApp() -> String? {
-        let pb = NSPasteboard.general
-        let saved = (pb.pasteboardItems ?? []).map { item in
+        let saved = clipboardItems()
+        guard press(kVK_ANSI_C) else { return nil } // nothing selected
+        let text = NSPasteboard.general.string(forType: .string)
+        restoreClipboard(saved)
+        return text?.isEmpty == false ? text : nil
+    }
+
+    /// Everything on the clipboard, to put back after borrowing it.
+    static func clipboardItems(_ pb: NSPasteboard = .general) -> [[(NSPasteboard.PasteboardType, Data)]] {
+        (pb.pasteboardItems ?? []).map { item in
             item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
         }
-        guard press(kVK_ANSI_C) else { return nil } // nothing selected
-        let text = pb.string(forType: .string)
+    }
+
+    static func restoreClipboard(_ saved: [[(NSPasteboard.PasteboardType, Data)]], to pb: NSPasteboard = .general) {
         pb.clearContents()
         let items = saved.map { pairs in
             let item = NSPasteboardItem()
@@ -92,7 +101,6 @@ enum SelectedText {
             return item
         }
         if !items.isEmpty { pb.writeObjects(items) }
-        return text?.isEmpty == false ? text : nil
     }
 
     /// ⌘X into the front app: the selection leaves it and stays on the clipboard,

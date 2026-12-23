@@ -28,31 +28,31 @@ final class SpeakerTests: XCTestCase {
         XCTAssertEqual(phrases("━━━━━━\n|---|---|\n"), [])
     }
 
-    /// Renders `text` with `voice` into buffers and returns the frame count.
-    private func renderedFrames(_ text: String, _ voice: AVSpeechSynthesisVoice) -> Int {
+    /// Whether `voice` produces audio for `text`, rendered into buffers. Waits for the
+    /// first audio, not the end: macOS 27 no longer sends the empty last buffer.
+    private func producesAudio(_ text: String, _ voice: AVSpeechSynthesisVoice) -> Bool {
         let synth = AVSpeechSynthesizer()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
-        var frames = 0
-        let done = expectation(description: "rendered")
+        let audio = expectation(description: "audio")
+        audio.assertForOverFulfill = false
         synth.write(utterance) { buffer in
-            guard let pcm = buffer as? AVAudioPCMBuffer else { return }
-            if pcm.frameLength == 0 { done.fulfill() } else { frames += Int(pcm.frameLength) }
+            if let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 { audio.fulfill() }
         }
-        wait(for: [done], timeout: 20)
-        return frames
+        defer { synth.stopSpeaking(at: .immediate) }
+        return XCTWaiter().wait(for: [audio], timeout: 20) == .completed
     }
 
     func testTheEnglishVoiceSpeaks() throws {
         let voice = try XCTUnwrap(Speaker.bestVoice(for: .english))
         XCTAssertTrue(voice.language.hasPrefix("en"), voice.language)
-        XCTAssertGreaterThan(renderedFrames("The build is green.", voice), 0)
+        XCTAssertTrue(producesAudio("The build is green.", voice))
     }
 
     func testTheSpanishVoiceSpeaks() throws {
         guard let voice = Speaker.bestVoice(for: .spanish), voice.language.hasPrefix("es") else {
             throw XCTSkip("no Spanish voice installed on this Mac")
         }
-        XCTAssertGreaterThan(renderedFrames("La compilación está en verde.", voice), 0)
+        XCTAssertTrue(producesAudio("La compilación está en verde.", voice))
     }
 }

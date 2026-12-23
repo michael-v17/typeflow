@@ -166,7 +166,7 @@ If you spend hours a day writing prose-heavy prompts to Claude Code, doing it in
 
 ## Privacy
 
-TypeFlow makes **no network calls of its own and collects nothing**. Only the prompt you send leaves the composer, as keystrokes into your own Warp. The ⌘K coach runs your `codex`, `claude` or `agy` CLI with your logins: no API keys shipped, no endpoints called. A reply-mode screenshot goes to that CLI for the check, never saved beyond it or logged. Translation and read aloud use Apple's on-device frameworks. Another app's selection is read via Accessibility or a clipboard-restoring ⌘C.
+TypeFlow makes **no network calls of its own and collects nothing**. Only the prompt you send leaves the composer, as keystrokes into your own Warp. The ⌘K coach runs your `codex`, `claude` or `agy` CLI with your logins: no API keys shipped, no endpoints called. A reply-mode screenshot goes to that CLI for the check, never saved beyond it or logged. `agy` has no private mode, so Antigravity keeps each check in its own conversation history; the other two don't. Translation and read aloud use Apple's on-device frameworks. Another app's selection is read via Accessibility or a clipboard-restoring ⌘C.
 
 An optional local learning log is compiled in but stays **completely inert** unless configured on your machine; its send tags are **off by default**. [Details](docs/features.md#the-learning-log-and-its-send-tags).
 

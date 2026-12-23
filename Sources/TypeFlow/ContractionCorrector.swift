@@ -40,6 +40,14 @@ enum ContractionCorrector {
         return mapped
     }
 
+    /// Whether the word at `start` stands on its own: after a space, a quote or an
+    /// opening bracket, or at the start. "grep -i", "a/i" and "x_i" stay as typed.
+    static func canStartWord(in text: NSString, at start: Int) -> Bool {
+        guard start > 0 else { return true }
+        guard let s = Unicode.Scalar(text.character(at: start - 1)) else { return false }
+        return CharacterSet.whitespacesAndNewlines.contains(s) || "\"'“‘([{¿¡—–,;!?…".unicodeScalars.contains(s)
+    }
+
     /// A capital for the word just finished (a space or , ? ! ; : typed right
     /// after it, caret after that), when it starts a sentence — the draft's start,
     /// or after . ? ! and a space or newline — or is "i'm", "i've", "i'll", "i'd".
