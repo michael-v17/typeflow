@@ -26,7 +26,7 @@ Checks the draft before you send: a score, grammar and usage fixes with a one-cl
 
 A draft that is mostly Spanish is only translated, which is faster. Press ⌘K again for the full version with the explanation.
 
-Each change shows your words next to the right ones, with only the words that differ in color, and the reason.
+Each change shows your words next to the right ones, with only the words that differ in color, and the reason in gray. **Main lesson** below them is the one rule or phrase most worth remembering from that check, and why.
 
 **Clear** (⌘⇧⌫, in the top row) empties the composer: your text, its corrections and the message you're answering. ⌘Z brings the text back.
 

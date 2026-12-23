@@ -1932,14 +1932,14 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             for fix in r.fixes.prefix(8) {
                 // A severity dot (red mistake / yellow slip); the text itself stays neutral.
                 let slip = TrackChanges.slipCategories.contains(fix.category)
-                let str = NSMutableAttributedString(string: "● ", attributes: [
-                    .font: NSFont.systemFont(ofSize: 10),
-                    .foregroundColor: slip ? TrackChanges.slipColor : NSColor.systemRed])
-                str.append(TrackChanges.beforeAfter(fix.original, fix.correction, size: 12))
-                let whyStart = str.length + 1
+                let str = NSMutableAttributedString(string: "●\t", attributes: [
+                    .font: NSFont.systemFont(ofSize: 7), .baselineOffset: 2,
+                    .foregroundColor: slip ? TrackChanges.slipColor : TrackChanges.wrongColor])
+                let indent: CGFloat = 13 // everything lines up after the dot
+                str.append(TrackChanges.beforeAfter(fix.original, fix.correction, size: 12, width: width - indent - 4))
                 str.append(NSAttributedString(string: (stacked ? "\n" : "    ")
                     + "\(fix.reason) · \(CoachInsights.label(fix.category))", attributes: [
-                    .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+                    .font: NSFont.systemFont(ofSize: 12), .foregroundColor: TrackChanges.whyColor]))
                 if let insights {
                     seenNow[fix.category, default: 0] += 1
                     var badges: [String] = []
@@ -1953,14 +1953,16 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
                             .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.systemPurple]))
                     }
                 }
-                let indent = NSMutableParagraphStyle() // wrapped lines and the why start under the words
-                indent.headIndent = 13
-                str.addAttribute(.paragraphStyle, value: indent, range: NSRange(location: 0, length: str.length))
-                if stacked {
-                    let why = indent.mutableCopy() as! NSMutableParagraphStyle
-                    why.firstLineHeadIndent = 13
-                    str.addAttribute(.paragraphStyle, value: why,
-                                     range: NSRange(location: whyStart, length: str.length - whyStart))
+                let first = NSMutableParagraphStyle()
+                first.headIndent = indent
+                first.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
+                str.addAttribute(.paragraphStyle, value: first, range: NSRange(location: 0, length: str.length))
+                let next = (str.string as NSString).range(of: "\n") // the lines below the first
+                if next.location != NSNotFound {
+                    let below = NSMutableParagraphStyle()
+                    below.headIndent = indent
+                    below.firstLineHeadIndent = indent
+                    str.addAttribute(.paragraphStyle, value: below, range: NSRange(location: next.upperBound, length: str.length - next.upperBound))
                 }
                 rows.append(attributedLabel(str, width: width))
             }
@@ -1968,11 +1970,12 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
         if !r.pattern.isEmpty || !r.why.isEmpty || !r.spanishTransfer.isEmpty {
             rows.append(SeparatorLine())
+            rows.append(coachLabel("MAIN LESSON", size: 10, weight: .semibold, color: .tertiaryLabelColor))
             if !r.pattern.isEmpty {
                 rows.append(coachLabel("💡 " + r.pattern, size: 13, weight: .semibold, color: .labelColor, width: width))
             }
             if !r.why.isEmpty {
-                rows.append(coachLabel(r.why, size: 12, color: .secondaryLabelColor, width: width))
+                rows.append(coachLabel(r.why, size: 12, color: TrackChanges.whyColor, width: width))
             }
             if !r.spanishTransfer.isEmpty {
                 rows.append(coachLabel("From Spanish: " + r.spanishTransfer, size: 11,

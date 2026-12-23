@@ -46,7 +46,7 @@ final class ChangesAndClearTests: XCTestCase {
 
     private func change(_ start: String) throws -> NSAttributedString {
         try XCTUnwrap(labels(in: window.contentView!).map(\.attributedStringValue)
-            .first { $0.string.hasPrefix("● " + start) })
+            .first { $0.string.hasPrefix("●\t" + start) })
     }
 
     func testAChangeColorsOnlyTheWordsThatDiffer() {
@@ -55,17 +55,23 @@ final class ChangesAndClearTests: XCTestCase {
         func color(_ word: String) -> NSColor? {
             s.attribute(.foregroundColor, at: (s.string as NSString).range(of: word).location, effectiveRange: nil) as? NSColor
         }
-        XCTAssertEqual(color("been under"), .systemRed)
+        XCTAssertEqual(color("been under"), TrackChanges.wrongColor)
         XCTAssertEqual(color("gone through"), .systemGreen)
-        XCTAssertEqual(color("testing"), .secondaryLabelColor)
-        XCTAssertEqual(TrackChanges.beforeAfter("then", "", size: 12).string, "then") // only removed
+        XCTAssertEqual(color("testing"), .labelColor) // as readable as the rest; only the why is gray
+        XCTAssertNil(s.attribute(.strikethroughStyle, at: 4, effectiveRange: nil))
+        XCTAssertEqual(TrackChanges.beforeAfter("then", "", size: 12).string, "then  →  remove it")
         XCTAssertEqual(TrackChanges.beforeAfter("theft", "test", size: 12).string, "theft  →  test")
+    }
+
+    func testALongChangeMovesTheCorrectionToItsOwnLine() {
+        XCTAssertEqual(TrackChanges.beforeAfter("some days ago", "a few days ago", size: 12, width: 60).string,
+                       "some days ago\n→  a few days ago")
     }
 
     func testSpacingAndLineBreaksStayAsWritten() throws {
         let spaced = TrackChanges.beforeAfter("Hello , world", "Hello, world", size: 12)
         XCTAssertEqual(spaced.string, "Hello , world  →  Hello, world")
-        XCTAssertEqual(spaced.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, .systemRed)
+        XCTAssertEqual(spaced.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, TrackChanges.wrongColor)
         let sides = try XCTUnwrap(TrackChanges.sides(from: "Fix App.swift.\n\nThen push", to: "Fix App.swift.\n\nThen, push it.", size: 13))
         XCTAssertEqual(sides.corrected.string, "Fix App.swift.\n\nThen, push it.")
         XCTAssertEqual(sides.mine.string, "Fix App.swift.\n\nThen push")
@@ -76,7 +82,7 @@ final class ChangesAndClearTests: XCTestCase {
     func testTheRightColumnShowsBothVersionsWithTheReasonBelow() throws {
         window.sideExplanations = true
         window.showCoachResult(result, draft: draft)
-        XCTAssertTrue(try change("theft").string.hasPrefix("● theft  →  test\nLikely intended word"))
+        XCTAssertTrue(try change("theft").string.hasPrefix("●\ttheft  →  test\nLikely intended word"))
         XCTAssertTrue(try change("thoughts").string.contains("thoughts in relation to  →  thoughts on\n"))
         snapshot("changes-1500")
         window.setFrame(NSRect(x: -10_000, y: -10_000, width: 760, height: window.frame.height), display: false)
@@ -87,7 +93,7 @@ final class ChangesAndClearTests: XCTestCase {
     func testOneColumnKeepsEachChangeOnOneLine() throws {
         window.sideExplanations = false
         window.showCoachResult(result, draft: draft)
-        XCTAssertTrue(try change("theft").string.hasPrefix("● theft  →  test    Likely intended word"))
+        XCTAssertTrue(try change("theft").string.hasPrefix("●\ttheft  →  test    Likely intended word"))
         snapshot("changes-one-column")
     }
 

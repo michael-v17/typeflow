@@ -14,6 +14,15 @@ enum TrackChanges {
     /// (capitals, punctuation, spelling), green = what's new in the corrected
     /// version, purple = your wingman-english plan. Everything else is neutral.
     static let slipColor = NSColor.systemYellow
+    /// The red of words to read, not just notice: lighter than systemRed on dark.
+    static let wrongColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 1, green: 0.42, blue: 0.39, alpha: 1) : .systemRed
+    }
+    /// The why behind a change: clearly gray next to the sentences, still easy to read.
+    static let whyColor = NSColor(name: nil) { appearance in
+        NSColor(white: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.64 : 0.38, alpha: 1)
+    }
     static let slipCategories: Set<String> = ["mechanics-punctuation-and-capitalization",
                                               "spelling-and-variety-consistency"]
 
@@ -84,8 +93,8 @@ enum TrackChanges {
         return out
     }
 
-    /// The two sides of the comparison: the draft with removed words marked (red,
-    /// struck), and the coach's version with added words marked (green). Read top
+    /// The two sides of the comparison: the draft with removed words marked (red, not
+    /// struck: a line through small text makes it hard to read), and the coach's version with added words marked (green). Read top
     /// to bottom — yours, then corrected — instead of one merged line.
     static func sides(from draft: String, to native: String, size: CGFloat)
         -> (mine: NSAttributedString, corrected: NSAttributedString)? {
@@ -108,10 +117,10 @@ enum TrackChanges {
         }
         let mine = build(draft) { op, isSlip in
             switch op {
-            case .same(let t): return (t, [.font: base, .foregroundColor: NSColor.secondaryLabelColor])
+            case .same(let t): return (t, [.font: NSFont.systemFont(ofSize: size + 1), .foregroundColor: NSColor.labelColor])
             case .removed(let t):
-                let c = isSlip ? slipColor : NSColor.systemRed
-                return (t, [.font: base, .foregroundColor: c, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
+                return (t, [.font: NSFont.systemFont(ofSize: size + 1, weight: .medium),
+                            .foregroundColor: isSlip ? slipColor : wrongColor])
             case .added: return nil
             }
         }
@@ -128,19 +137,30 @@ enum TrackChanges {
     }
 
     /// One fix on one line: the writer's words, an arrow, the right ones. Only the
-    /// words that differ are colored, so the mistake itself stands out.
-    static func beforeAfter(_ original: String, _ correction: String, size: CGFloat) -> NSAttributedString {
-        let struck: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.systemRed,
-            .strikethroughStyle: NSUnderlineStyle.single.rawValue]
-        guard !correction.isEmpty else { return NSAttributedString(string: original, attributes: struck) }
+    /// words that differ are colored, so the mistake itself stands out. Wider than
+    /// `width`, the arrow and the right words move together to a line of their own.
+    static func beforeAfter(_ original: String, _ correction: String, size: CGFloat,
+                            width: CGFloat = .greatestFiniteMagnitude) -> NSAttributedString {
+        let line = beforeAfter(original, correction, size: size, arrow: "  →  ")
+        return line.size().width <= width ? line : beforeAfter(original, correction, size: size, arrow: "\n→  ")
+    }
+
+    private static func beforeAfter(_ original: String, _ correction: String, size: CGFloat,
+                                    arrow: String) -> NSAttributedString {
+        let wrong: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: size + 1, weight: .medium), .foregroundColor: wrongColor]
         // The same words, only spaced differently: there's no word to color, so all of it is.
         let sameWords = tokens(EnglishCoach.straight(original)) == tokens(EnglishCoach.straight(correction))
         let parts = sameWords ? nil : sides(from: original, to: correction, size: size)
         let out = NSMutableAttributedString(attributedString: parts?.mine
-            ?? NSAttributedString(string: original, attributes: struck))
-        out.append(NSAttributedString(string: "  →  ", attributes: [
+            ?? NSAttributedString(string: original, attributes: wrong))
+        out.append(NSAttributedString(string: arrow, attributes: [
             .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.labelColor]))
+        guard !correction.isEmpty else {
+            out.append(NSAttributedString(string: "remove it", attributes: [
+                .font: NSFont.systemFont(ofSize: size + 1), .foregroundColor: NSColor.labelColor]))
+            return out
+        }
         out.append(parts?.corrected ?? NSAttributedString(string: correction, attributes: [
             .font: NSFont.systemFont(ofSize: size + 1, weight: .bold), .foregroundColor: NSColor.systemGreen]))
         return out
