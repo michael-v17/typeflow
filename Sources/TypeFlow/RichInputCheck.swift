@@ -22,10 +22,23 @@ enum RichInputCheck {
         var focusedValueLength: Int?
         /// Identity of the focused element, to notice that focus moved.
         var focusedHash: Int?
+
+        /// Whether Warp answered at all; a frozen Warp leaves everything unknown.
+        var answered: Bool { self != Snapshot() }
+    }
+
+    /// How long one Accessibility question may take. The system default (6 s)
+    /// would hang the composer for as long as Warp is frozen.
+    private static let answerTimeout: Float = 0.25
+
+    private static func axApp(_ warp: NSRunningApplication) -> AXUIElement {
+        let app = AXUIElementCreateApplication(warp.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, answerTimeout)
+        return app
     }
 
     static func snapshot(of warp: NSRunningApplication) -> Snapshot {
-        let app = AXUIElementCreateApplication(warp.processIdentifier)
+        let app = axApp(warp)
         var s = Snapshot()
         if let focused = element(app, kAXFocusedUIElementAttribute) {
             s.focusedRole = string(focused, kAXRoleAttribute)
@@ -44,18 +57,64 @@ enum RichInputCheck {
         return false
     }
 
-    /// Polls until `opened` holds or `timeout` passes. Returns the last snapshot
-    /// too, for the debug log.
+    /// Polls until `opened` holds, or Warp has been answering for `timeout`
+    /// without it. Returns the last snapshot too, for the debug log.
     static func waitUntilOpened(_ warp: NSRunningApplication, from before: Snapshot,
-                                timeout: TimeInterval) -> (opened: Bool, last: Snapshot) {
-        let deadline = Date().addingTimeInterval(timeout)
+                                timeout: TimeInterval, frozenLimit: TimeInterval) -> (opened: Bool, last: Snapshot) {
         var last = before
-        repeat {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+        let result = wait(timeout: timeout, frozenLimit: frozenLimit) {
             last = snapshot(of: warp)
-            if opened(from: before, to: last) { return (true, last) }
-        } while Date() < deadline
-        return (false, last)
+            return opened(from: before, to: last) ? .yes : last.answered ? .notYet : .noAnswer
+        }
+        return (result == .yes, last)
+    }
+
+    // MARK: - The paste
+
+    /// The text in Warp's focused editor; nil when Warp doesn't answer.
+    static func focusedText(of warp: NSRunningApplication) -> String? {
+        guard let focused = element(axApp(warp), kAXFocusedUIElementAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(focused, answerTimeout)
+        return string(focused, kAXValueAttribute)
+    }
+
+    /// Whether `text` landed in the editor. Spaces and line breaks don't count:
+    /// an editor may show them differently. `before` is what it held already.
+    static func pasted(_ text: String, before: String, after: String) -> Bool {
+        let wanted = squeeze(text)
+        guard !wanted.isEmpty else { return after != before }
+        return count(of: wanted, in: squeeze(after)) > count(of: wanted, in: squeeze(before))
+    }
+
+    private static func squeeze(_ s: String) -> String { s.filter { !$0.isWhitespace } }
+
+    private static func count(of part: String, in whole: String) -> Int {
+        whole.components(separatedBy: part).count - 1
+    }
+
+    // MARK: - Waiting for a Warp that may be frozen
+
+    enum Answer { case yes, notYet, noAnswer }
+
+    /// Asks until the answer is `.yes`. Only the time Warp spends answering counts
+    /// towards `timeout`, so a freeze doesn't use it up; `frozenLimit` ends the
+    /// wait whatever happens. Returns the last answer.
+    static func wait(timeout: TimeInterval, frozenLimit: TimeInterval, every step: TimeInterval = 0.02,
+                     _ ask: () -> Answer) -> Answer {
+        let start = Date()
+        var answering: TimeInterval = 0
+        while true {
+            let asked = Date()
+            let answer = ask()
+            if answer == .yes { return .yes }
+            if Thread.isMainThread {
+                RunLoop.current.run(until: Date().addingTimeInterval(step))
+            } else {
+                Thread.sleep(forTimeInterval: step) // no run loop to serve there
+            }
+            if answer == .notYet { answering += Date().timeIntervalSince(asked) }
+            if answering >= timeout || Date().timeIntervalSince(start) >= frozenLimit { return answer }
+        }
     }
 
     // MARK: - AX helpers

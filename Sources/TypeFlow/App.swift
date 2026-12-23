@@ -259,12 +259,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try WarpInjector.send(send.payload())
             WingmanEnglishLog.record(send)
             return .sent
-        } catch WarpInjector.InjectError.richInputNotOpened {
-            // Nothing was typed into Warp. No alert: the composer keeps the text
-            // and says so in its footer, with a Copy button.
+        } catch let error as WarpInjector.InjectError where error.showsInFooter {
+            // Nothing was submitted. No alert: the composer keeps the text and
+            // says so in its footer, with a Copy button.
             NSSound.beep()
-            fputs("TypeFlow: \(WarpInjector.InjectError.richInputMessage)\n", stderr)
-            composer.showSendFailure(send.text)
+            fputs("TypeFlow: \(error)\n", stderr)
+            composer.showSendFailure(send.text, message: String(describing: error))
             return .failed
         } catch let error as WarpInjector.InjectError {
             NSSound.beep()
