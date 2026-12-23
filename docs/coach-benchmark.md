@@ -14,6 +14,16 @@ No Apple provider. **Update 2026-10-08:** a Claude fallback was added for when t
 runs low — the composer's `⌘K` picker → a Claude account (or Antigravity · Gemini 3.8 Flash, spot-checked: 10–25 s, same miss on the broken question). The owner picked Haiku 5.5 at medium for the quick
 check (Sonnet 5.5 low for ⌘K again); Luna stays the default.
 
+## 2026-12-23 — the main lesson quotes a real phrase
+
+**Decision: the lesson is a phrase copied from the corrected text plus when to use it, and the line below explains
+that same lesson.** Terra often wrote formulas too vague to remember ("Do X if Y.", "why + subject + verb"), and the
+explanation often taught a different rule.
+
+8 real drafts, one run each: with Terra, every phrase was in the corrected text (8 of 8), with a median of 6.1 s, against
+5.8 s before. Luna also did it in 8 of 8 (7.6 s). Asked to prefer mistakes that can happen in any message, Terra moved from
+topic words ("support the OpenRouter API") to grammar ("it requires access to"). Reply mode keeps its own rule.
+
 ## 2026-12-23 — Antigravity: Gemini Helium
 
 **Decision: Helium low for the check, Helium medium for ⌘K again.** `agy` 1.6.3 no longer offers Gemini 3.8 Flash,

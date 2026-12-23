@@ -799,8 +799,8 @@ final class EnglishCoach {
         - native is ALWAYS English.
         - score 0-100 (minor -1..-5: punctuation, slightly unnatural wording; medium -6..-15: tense, awkward structure, Spanish-style structure; major -16..-40: broken grammar or unclear intent).
         - fixes: one per change between the text and native, each at the smallest span: a word or a short phrase, NEVER a whole sentence or clause. When native restructures a sentence, list its separate changes, each with its own short original. Up to 12, one per real change: never pad, repeat or split a change to reach a number. original must be copied verbatim from the text and differ from correction. reason: 2-5 words. category: the closest slug ("l1-switch" for Spanish translated in place; "false-friends-and-calques" for a single-word false friend or an English phrase built like Spanish; "unclassified" if none fits). weight: "high" = it changes the meaning, confuses the reader or is broken grammar; "medium" = a native speaker would notice it; "low" = punctuation, capitals, spelling or small style.
-        - why: 1-2 sentences on the most important rule or native intuition. Do not repeat the pattern.
-        - pattern: one short reusable rule or phrase.
+        - pattern: the one lesson from this text most worth remembering. Choose a mistake the writer could make again in any message (word order, verb patterns, prepositions, tenses, Spanish-shaped phrases) over a word that only fits this topic. Write it as a short phrase copied exactly from native (2-7 words, always in double quotes), then " — " and when to use it, in at most 9 plain words. Never placeholders ("X", "something", "[verb]") or grammar labels alone. Example: "to improve performance" — use "to" + verb to say why.
+        - why: 1-2 sentences that explain the lesson in pattern, and only that one: what the writer wrote, and why a native speaker says it the other way. Do not comment on how you interpreted the text.
         - spanish_transfer: the Spanish structure that carried over, or "".
         - If the text is already natural: score 100, native = text, fixes = [].
         """
