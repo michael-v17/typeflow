@@ -145,7 +145,7 @@ flowchart TD
     G --> H["claude in the<br/>focused Warp tab"]
 ```
 
-Your pasteboard is saved and restored around each send, nothing is pasted until Warp confirms Rich Input opened, and the composer follows the focused Warp tab by matching its window title (`WarpInspector`) to a detected `claude` session (`ProcessWatcher`).
+Your pasteboard is saved and restored around each send, nothing is pasted until Warp confirms Rich Input opened, nothing is submitted until Warp has taken the text, and the composer follows the focused Warp tab by matching its window title (`WarpInspector`) to a detected `claude` session (`ProcessWatcher`).
 
 What each source file does, the build helpers and the tests: [docs/source-layout.md](docs/source-layout.md).
 

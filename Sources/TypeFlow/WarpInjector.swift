@@ -16,8 +16,12 @@ import Carbon.HIToolbox
 ///      reaches claude and opens its editor (vim). Unconfirmed → stop: no paste,
 ///      no ↵, no second ⌃G, pasteboard untouched; the composer keeps the text.
 ///   3. Put text on the pasteboard.
-///   4. ⌘V to paste.
-///   5. ↵ to submit (when `autoSubmit` is true).
+///   4. ⌘V to paste, then CONFIRM Warp took the text (`PasteWatch`). It reads the
+///      pasteboard when it gets to the ⌘V, which can be seconds later if it is
+///      busy: until then, restoring the pasteboard would make it paste (and ↵
+///      submit) whatever the user had copied before. Unconfirmed → no ↵, and our
+///      text stays on the pasteboard until the ⌘V can't be pending anymore.
+///   5. Restore pasteboard, then ↵ to submit (when `autoSubmit` is true).
 ///   6. ⌃G again to close Rich Input, so keyboard focus returns to claude's TUI
 ///      and its interactive prompts (arrow-key menus, y/n) are navigable. Only
 ///      when we submitted — an un-submitted draft is left open for editing.
@@ -32,9 +36,24 @@ enum WarpInjector {
         case warpNotFrontmost
         /// ⌃G didn't open Rich Input; nothing else was typed.
         case richInputNotOpened
+        /// Warp is frozen; nothing was typed.
+        case warpNotResponding
+        /// ⌘V was typed but Warp didn't take the text in time: it may still.
+        case pasteNotConfirmed
+
+        static let notRespondingMessage = "Warp isn't responding — text kept"
+        static let pasteNotConfirmedMessage = "Not submitted — check Warp's input"
 
         /// Shown in the composer's footer (not an alert) for `richInputNotOpened`.
         static let richInputMessage = "Couldn't open Warp's input — text kept"
+
+        /// Said in the composer's footer; the others need an alert.
+        var showsInFooter: Bool {
+            switch self {
+            case .richInputNotOpened, .warpNotResponding, .pasteNotConfirmed: return true
+            case .noAccessibilityPermission, .warpNotRunning, .warpNotFrontmost: return false
+            }
+        }
 
         var description: String {
             switch self {
@@ -47,6 +66,10 @@ enum WarpInjector {
                 return "Warp didn't come to the front, so nothing was sent. Your draft is still here — try again."
             case .richInputNotOpened:
                 return Self.richInputMessage
+            case .warpNotResponding:
+                return Self.notRespondingMessage
+            case .pasteNotConfirmed:
+                return Self.pasteNotConfirmedMessage
             }
         }
     }
@@ -71,8 +94,11 @@ enum WarpInjector {
     private static let postRichInputMicros: UInt32 = 150_000 // 150ms — opening RI takes a beat
     /// How long to wait for Rich Input to show up after ⌃G before giving up.
     private static let richInputTimeout: TimeInterval = 0.8
-    private static let postPasteMicros: UInt32 = 80_000     // 80ms
-    private static let postSubmitMicros: UInt32 = 80_000    // 80ms before restoring pasteboard
+    /// How long an answering Warp gets to take the text.
+    private static let pasteTimeout: TimeInterval = 2
+    /// How long to wait for a frozen Warp, at each step.
+    private static let frozenLimit: TimeInterval = 5
+    private static let postSubmitMicros: UInt32 = 80_000    // 80ms before closing Rich Input
 
     /// Returns true if Accessibility is already granted; otherwise triggers
     /// the system prompt (only on first call) and returns false.
@@ -111,25 +137,35 @@ enum WarpInjector {
         log("send: Warp frontmost, injecting \(text.count) chars")
 
         // 2. ⌃G — open Rich Input, and confirm it opened before typing anything else.
-        let before = RichInputCheck.snapshot(of: warp)
+        var before = RichInputCheck.Snapshot()
+        _ = RichInputCheck.wait(timeout: .infinity, frozenLimit: frozenLimit) {
+            before = RichInputCheck.snapshot(of: warp)
+            return before.answered ? .yes : .noAnswer
+        }
+        guard before.answered else { throw InjectError.warpNotResponding }
         sendKey(keyCode: UInt16(kVK_ANSI_G), modifiers: .maskControl, to: warp)
-        let check = RichInputCheck.waitUntilOpened(warp, from: before, timeout: richInputTimeout)
+        let check = RichInputCheck.waitUntilOpened(warp, from: before, timeout: richInputTimeout,
+                                                   frozenLimit: frozenLimit)
         log("send: rich input \(check.opened ? "opened" : "NOT opened") before=\(before) after=\(check.last)")
         guard check.opened else { throw InjectError.richInputNotOpened }
         usleep(postRichInputMicros)
 
         // 3. Stash and replace pasteboard.
-        let pb = NSPasteboard.general
-        let saved = SelectedText.clipboardItems()
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        let ours = pb.changeCount
+        let borrowed = Borrowed(text)
 
-        // 4. ⌘V — paste.
+        // 4. ⌘V — paste, and confirm Warp took the text before touching anything else.
+        let pastedAt = Date()
         sendKey(keyCode: UInt16(kVK_ANSI_V), modifiers: .maskCommand, to: warp)
-        usleep(postPasteMicros)
+        let watch = PasteWatch(wasRead: { borrowed.wasRead }, answers: { RichInputCheck.answers(warp) })
+        let taken = RichInputCheck.wait(timeout: pasteTimeout, frozenLimit: frozenLimit, every: 0.01, watch.ask) == .yes
+        log("send: paste \(taken ? "taken" : "NOT confirmed") after \(Int(Date().timeIntervalSince(pastedAt) * 1000)) ms")
+        guard taken else {
+            restoreLater(borrowed, watch: watch, warp: warp)
+            throw InjectError.pasteNotConfirmed
+        }
 
-        // 5. ↵ — submit.
+        // 5. Restore pasteboard, and ↵ — submit.
+        borrowed.giveBack()
         if autoSubmit {
             sendKey(keyCode: UInt16(kVK_Return), modifiers: [], to: warp)
             usleep(postSubmitMicros)
@@ -141,9 +177,108 @@ enum WarpInjector {
             sendKey(keyCode: UInt16(kVK_ANSI_G), modifiers: .maskControl, to: warp)
             usleep(postRichInputMicros)
         }
+    }
 
-        // 7. Restore pasteboard, unless something newer was copied meanwhile.
-        if pb.changeCount == ours { SelectedText.restoreClipboard(saved) }
+    // MARK: - The borrowed pasteboard
+
+    /// The user's pasteboard while our text is on it. The text is a promise: macOS
+    /// asks for it only when some app reads it, which is how we know it was read.
+    final class Borrowed: NSObject, NSPasteboardItemDataProvider {
+        private let pb: NSPasteboard
+        private let text: String
+        private let saved: [[(NSPasteboard.PasteboardType, Data)]]
+        private var ours = 0
+        private let lock = NSLock()
+        private var read = false
+
+        /// The one a stalled send still holds. A new send takes over what it saved:
+        /// what is on the pasteboard by then is only our earlier prompt.
+        private static var pending: Borrowed?
+
+        /// Clipboard managers skip what carries these (nspasteboard.org).
+        private static let skipMarks = ["org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"]
+
+        init(_ text: String, on pb: NSPasteboard = .general) {
+            self.pb = pb
+            self.text = text
+            if let old = Self.pending, old.pb.name == pb.name, pb.changeCount == old.ours {
+                saved = old.saved
+            } else {
+                saved = SelectedText.clipboardItems(pb)
+            }
+            super.init()
+            Self.pending = nil
+            let item = NSPasteboardItem()
+            item.setDataProvider(self, forTypes: [.string])
+            for mark in Self.skipMarks { item.setData(Data(), forType: .init(mark)) }
+            pb.clearContents()
+            pb.writeObjects([item])
+            ours = pb.changeCount
+        }
+
+        /// Whether any app has read the text yet.
+        var wasRead: Bool { lock.withLock { read } }
+
+        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                        provideDataForType type: NSPasteboard.PasteboardType) {
+            item.setString(text, forType: type)
+            lock.withLock { read = true }
+        }
+
+        func keepForLater() { Self.pending = self }
+
+        /// Puts the user's pasteboard back, unless something newer was copied.
+        func giveBack() {
+            if Self.pending === self { Self.pending = nil }
+            if pb.changeCount == ours { SelectedText.restoreClipboard(saved, to: pb) }
+        }
+    }
+
+    /// Whether Warp has taken the paste: the text was read, and Warp is answering.
+    /// Both are needed. A clipboard manager may be the reader, but a Warp that
+    /// hasn't got to the ⌘V because it is frozen doesn't answer.
+    final class PasteWatch {
+        private let wasRead: () -> Bool
+        private let answers: () -> Bool
+        private let started = Date()
+        private var answeringSince: Date?
+        /// Warp must keep answering this long after the read, to have put the text in.
+        static let settle: TimeInterval = 0.06
+        /// Until then an unread text is just waited for: Warp may be asking us for
+        /// it, and a question of ours would hold both up.
+        static let patience: TimeInterval = 0.5
+
+        init(wasRead: @escaping () -> Bool, answers: @escaping () -> Bool) {
+            self.wasRead = wasRead
+            self.answers = answers
+        }
+
+        func ask() -> RichInputCheck.Answer {
+            guard wasRead() else {
+                guard Date().timeIntervalSince(started) > Self.patience else { return .noAnswer }
+                return answers() ? .notYet : .noAnswer
+            }
+            guard answers() else { answeringSince = nil; return .noAnswer }
+            let since = answeringSince ?? Date()
+            answeringSince = since
+            return Date().timeIntervalSince(since) >= Self.settle ? .yes : .notYet
+        }
+    }
+
+    /// A ⌘V Warp hasn't got to yet must find our text, never the user's old
+    /// clipboard. So that comes back only once Warp took the text, or has been
+    /// answering long enough to have handled the key, or quit.
+    private static func restoreLater(_ borrowed: Borrowed, watch: PasteWatch, warp: NSRunningApplication) {
+        borrowed.keepForLater()
+        DispatchQueue.global(qos: .utility).async {
+            while !warp.isTerminated,
+                  RichInputCheck.wait(timeout: pasteTimeout, frozenLimit: 60, every: 0.1, watch.ask) == .noAnswer {}
+            Thread.sleep(forTimeInterval: 1) // nothing hurries this one: let a waking Warp catch up
+            DispatchQueue.main.async {
+                log("send: clipboard restored after a stalled paste")
+                borrowed.giveBack()
+            }
+        }
     }
 
     /// Brings Warp to the front without typing anything (tmux sends and copies).
