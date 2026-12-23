@@ -537,15 +537,16 @@ final class EnglishCoach {
     }
 
     func cancel() {
-        process?.terminate()
+        if process?.isRunning == true { process?.terminate() }
         process = nil
     }
 
     // MARK: - Process
 
-    private func run(_ exe: URL, name: String, args: [String], stdin: String, cwd: URL,
+    func run(_ exe: URL, name: String, args: [String], stdin: String, cwd: URL,
                      env extra: [String: String] = [:], unset: [String] = []
     ) async throws -> (status: Int32, stdout: String, stderr: String) {
+        try Task.checkCancellation()
         let p = Process()
         p.executableURL = exe
         p.arguments = args
@@ -566,7 +567,7 @@ final class EnglishCoach {
         let state = RunState()
         let timer = DispatchWorkItem { [weak p] in
             state.timedOut = true
-            p?.terminate()
+            if p?.isRunning == true { p?.terminate() }
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.timeout, execute: timer)
         defer { timer.cancel() }
@@ -589,10 +590,11 @@ final class EnglishCoach {
                 p.terminationHandler = { proc in
                     drained.wait()
                     if proc.terminationReason == .uncaughtSignal {
-                        // Killed by us: either the timeout, or a newer check / cancel().
-                        cont.resume(throwing: state.timedOut
-                                    ? CoachError.failed("\(name) took longer than \(Int(Self.timeout))s — try again.")
-                                    : CancellationError())
+                        // Killed by us (a newer check / cancel(), or the timeout), or it crashed.
+                        let error: Error = state.timedOut
+                            ? CoachError.failed("\(name) took longer than \(Int(Self.timeout))s — try again.")
+                            : CoachError.failed("\(name) stopped unexpectedly — try again.")
+                        cont.resume(throwing: state.cancelled ? CancellationError() : error)
                     } else {
                         cont.resume(returning: (proc.terminationStatus,
                                                 String(decoding: state.outData, as: UTF8.self),
@@ -601,16 +603,25 @@ final class EnglishCoach {
                 }
                 do {
                     try p.run()
-                    // Close stdin after writing, or the CLI waits for more input forever.
-                    input.fileHandleForWriting.write(Data(stdin.utf8))
-                    try? input.fileHandleForWriting.close()
+                    if state.cancelled { p.terminate() } // cancelled just before it started
+                    // Off the main thread: a screenshot is bigger than the pipe, so this waits
+                    // for the CLI to read it. One that quits first must not take the app with
+                    // it (SIGPIPE).
+                    let writer = input.fileHandleForWriting
+                    _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    DispatchQueue.global().async {
+                        try? writer.write(contentsOf: Data(stdin.utf8))
+                        // Closed after writing, or the CLI waits for more input forever.
+                        try? writer.close()
+                    }
                 } catch {
                     p.terminationHandler = nil
                     cont.resume(throwing: CoachError.failed("Couldn't start \(name): \(error.localizedDescription)"))
                 }
             }
         } onCancel: { [weak p] in
-            p?.terminate()
+            state.cancelled = true
+            if p?.isRunning == true { p?.terminate() } // one that isn't running throws
         }
     }
 
@@ -618,6 +629,7 @@ final class EnglishCoach {
     /// handler — each runs on its own queue, and each field has a single writer.
     private final class RunState: @unchecked Sendable {
         var timedOut = false
+        var cancelled = false
         var outData = Data()
         var errData = Data()
     }
@@ -685,6 +697,19 @@ final class EnglishCoach {
         let dir = try writeCoachFiles(under: base)
         wroteFiles = true
         return dir
+    }
+
+    /// Deletes what a check cut short by quitting left behind: its screenshot and answer.
+    static func removeLeftovers(in dir: URL? = nil) {
+        let fm = FileManager.default
+        guard let dir = dir ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("TypeFlow/coach", isDirectory: true) else { return }
+        for file in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+            let name = file.lastPathComponent
+            if (name.hasPrefix("message-") && name.hasSuffix(".png")) || (name.hasPrefix("last-") && name.hasSuffix(".json")) {
+                try? fm.removeItem(at: file)
+            }
+        }
     }
 
     /// Creates `<base>/TypeFlow/coach` (and any missing parent) and writes the

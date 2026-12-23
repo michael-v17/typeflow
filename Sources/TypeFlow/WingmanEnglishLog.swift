@@ -128,10 +128,12 @@ enum WingmanEnglishLog {
     }
 
     /// Best-effort: a logging failure must never block or fail a send.
-    static func record(_ send: ComposerSend) {
+    /// `from`: the session the draft was written in, when `send.cwd` leaves it out (a
+    /// copy goes nowhere in particular). Its folder can be excluded from the log too.
+    static func record(_ send: ComposerSend, from: String? = nil) {
         guard let coach = send.coach,
               let vault = activeVault() else { return }
-        if let cwd = send.cwd, isSkipped(cwd, vaultConfig(vault)) { return }
+        if let cwd = send.cwd ?? from, isSkipped(cwd, vaultConfig(vault)) { return }
 
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

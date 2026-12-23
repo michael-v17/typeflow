@@ -120,9 +120,10 @@ enum WarpInjector {
 
         // 3. Stash and replace pasteboard.
         let pb = NSPasteboard.general
-        let savedString = pb.string(forType: .string)
+        let saved = SelectedText.clipboardItems()
         pb.clearContents()
         pb.setString(text, forType: .string)
+        let ours = pb.changeCount
 
         // 4. ⌘V — paste.
         sendKey(keyCode: UInt16(kVK_ANSI_V), modifiers: .maskCommand, to: warp)
@@ -141,11 +142,8 @@ enum WarpInjector {
             usleep(postRichInputMicros)
         }
 
-        // 7. Restore pasteboard.
-        pb.clearContents()
-        if let savedString {
-            pb.setString(savedString, forType: .string)
-        }
+        // 7. Restore pasteboard, unless something newer was copied meanwhile.
+        if pb.changeCount == ours { SelectedText.restoreClipboard(saved) }
     }
 
     /// Brings Warp to the front without typing anything (tmux sends and copies).

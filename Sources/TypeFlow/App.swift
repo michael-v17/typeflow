@@ -29,10 +29,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         composer.flushUnsentChecks()
+        EnglishCoach.removeLeftovers()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        EnglishCoach.removeLeftovers() // from a quit that skipped applicationWillTerminate
 
         composer = ComposerWindow { [weak self] send in
             self?.sendToClaude(send) ?? .failed
