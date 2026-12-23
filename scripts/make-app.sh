@@ -13,7 +13,7 @@
 #
 # By default this also installs the bundle to /Applications and relaunches it,
 # so a rebuild always updates the app you actually run (the login item points at
-# /Applications, NOT the repo-local TypeFlow.app — they drift otherwise). Pass
+# /Applications, NOT the local .build/TypeFlow.app — they drift otherwise). Pass
 # --no-install to just build the local bundle without touching /Applications.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,7 +31,9 @@ done
 swift build -c "$CONFIG"
 BIN=".build/$CONFIG/TypeFlow"
 
-APP="TypeFlow.app"
+# In .build, a hidden folder Spotlight skips: only the installed app shows in search.
+APP=".build/TypeFlow.app"
+rm -rf TypeFlow.app # where this script used to build it
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/TypeFlow"

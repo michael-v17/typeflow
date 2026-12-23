@@ -14,6 +14,15 @@ enum TrackChanges {
     /// (capitals, punctuation, spelling), green = what's new in the corrected
     /// version, purple = your wingman-english plan. Everything else is neutral.
     static let slipColor = NSColor.systemYellow
+    /// The red of words to read, not just notice: lighter than systemRed on dark.
+    static let wrongColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 1, green: 0.42, blue: 0.39, alpha: 1) : .systemRed
+    }
+    /// The why behind a change: clearly gray next to the sentences, still easy to read.
+    static let whyColor = NSColor(name: nil) { appearance in
+        NSColor(white: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.64 : 0.38, alpha: 1)
+    }
     static let slipCategories: Set<String> = ["mechanics-punctuation-and-capitalization",
                                               "spelling-and-variety-consistency"]
 
@@ -84,40 +93,38 @@ enum TrackChanges {
         return out
     }
 
-    /// The two sides of the comparison: the draft with removed words marked (red,
-    /// struck), and the coach's version with added words marked (green). Read top
+    /// The two sides of the comparison: the draft with removed words marked (red, not
+    /// struck: a line through small text makes it hard to read), and the coach's version with added words marked (green). Read top
     /// to bottom — yours, then corrected — instead of one merged line.
     static func sides(from draft: String, to native: String, size: CGFloat)
         -> (mine: NSAttributedString, corrected: NSAttributedString)? {
         // Straight vs curly quotes are the same character to a reader, not a change.
-        let a = tokens(EnglishCoach.straight(draft)), b = tokens(EnglishCoach.straight(native))
+        let draft = EnglishCoach.straight(draft), native = EnglishCoach.straight(native)
+        let a = tokens(draft), b = tokens(native)
         guard !a.isEmpty, !b.isEmpty, a.count * b.count <= maxCells else { return nil }
         let ops = diff(a, b)
         let slip = slips(ops)
         let base = NSFont.systemFont(ofSize: size)
-        func build(_ keep: (Op, Bool) -> (String, [NSAttributedString.Key: Any])?) -> NSAttributedString {
-            let out = NSMutableAttributedString()
-            var previous: String?
+        // Colors the text itself, so its own spacing and line breaks stay.
+        func build(_ text: String, _ keep: (Op, Bool) -> (String, [NSAttributedString.Key: Any])?) -> NSAttributedString {
+            let out = NSMutableAttributedString(string: text, attributes: [.font: base])
+            var ranges = tokenRanges(text).map(\.1).makeIterator()
             for (n, op) in ops.enumerated() {
-                guard let (text, attrs) = keep(op, slip[n]) else { continue }
-                if let previous, needsSpace(between: previous, and: text) {
-                    out.append(NSAttributedString(string: " ", attributes: [.font: base]))
-                }
-                out.append(NSAttributedString(string: text, attributes: attrs))
-                previous = text
+                guard let (_, attrs) = keep(op, slip[n]), let range = ranges.next() else { continue }
+                out.setAttributes(attrs, range: range)
             }
             return out
         }
-        let mine = build { op, isSlip in
+        let mine = build(draft) { op, isSlip in
             switch op {
-            case .same(let t): return (t, [.font: base, .foregroundColor: NSColor.secondaryLabelColor])
+            case .same(let t): return (t, [.font: NSFont.systemFont(ofSize: size + 1), .foregroundColor: NSColor.labelColor])
             case .removed(let t):
-                let c = isSlip ? slipColor : NSColor.systemRed
-                return (t, [.font: base, .foregroundColor: c, .strikethroughStyle: NSUnderlineStyle.single.rawValue])
+                return (t, [.font: NSFont.systemFont(ofSize: size + 1, weight: .medium),
+                            .foregroundColor: isSlip ? slipColor : wrongColor])
             case .added: return nil
             }
         }
-        let corrected = build { op, isSlip in
+        let corrected = build(native) { op, isSlip in
             switch op {
             case .same(let t): return (t, [.font: NSFont.systemFont(ofSize: size + 1, weight: .medium),
                                            .foregroundColor: NSColor.labelColor])
@@ -127,6 +134,36 @@ enum TrackChanges {
             }
         }
         return (mine, corrected)
+    }
+
+    /// One fix on one line: the writer's words, an arrow, the right ones. Only the
+    /// words that differ are colored, so the mistake itself stands out. Wider than
+    /// `width`, the arrow and the right words move together to a line of their own.
+    static func beforeAfter(_ original: String, _ correction: String, size: CGFloat,
+                            width: CGFloat = .greatestFiniteMagnitude) -> NSAttributedString {
+        let line = beforeAfter(original, correction, size: size, arrow: "  →  ")
+        return line.size().width <= width ? line : beforeAfter(original, correction, size: size, arrow: "\n→  ")
+    }
+
+    private static func beforeAfter(_ original: String, _ correction: String, size: CGFloat,
+                                    arrow: String) -> NSAttributedString {
+        let wrong: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: size + 1, weight: .medium), .foregroundColor: wrongColor]
+        // The same words, only spaced differently: there's no word to color, so all of it is.
+        let sameWords = tokens(EnglishCoach.straight(original)) == tokens(EnglishCoach.straight(correction))
+        let parts = sameWords ? nil : sides(from: original, to: correction, size: size)
+        let out = NSMutableAttributedString(attributedString: parts?.mine
+            ?? NSAttributedString(string: original, attributes: wrong))
+        out.append(NSAttributedString(string: arrow, attributes: [
+            .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.labelColor]))
+        guard !correction.isEmpty else {
+            out.append(NSAttributedString(string: "remove it", attributes: [
+                .font: NSFont.systemFont(ofSize: size + 1), .foregroundColor: NSColor.labelColor]))
+            return out
+        }
+        out.append(parts?.corrected ?? NSAttributedString(string: correction, attributes: [
+            .font: NSFont.systemFont(ofSize: size + 1, weight: .bold), .foregroundColor: NSColor.systemGreen]))
+        return out
     }
 
     /// Character ranges in `current` that the coach removed or replaced from the
@@ -168,8 +205,9 @@ enum TrackChanges {
         return ranges
     }
 
+    /// `\p{M}`: an accent typed as its own character stays with its letter.
     private static func tokenRanges(_ s: String) -> [(String, NSRange)] {
-        let pattern = #"[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]"#
+        let pattern = #"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’\-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*|[^\s\p{L}\p{N}]"#
         guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
         let ns = s as NSString
         return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { (ns.substring(with: $0.range), $0.range) }
@@ -178,10 +216,7 @@ enum TrackChanges {
     /// Words (keeping contractions and hyphenated words whole) and single
     /// punctuation marks; whitespace is dropped and re-inserted on render.
     private static func tokens(_ s: String) -> [String] {
-        let pattern = #"[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]"#
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let ns = s as NSString
-        return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) }
+        tokenRanges(s).map(\.0)
     }
 
     /// Longest-common-subsequence diff; deletions are emitted before insertions

@@ -76,7 +76,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     private var draftLanguage: DraftLanguage = .english
     /// Set by a click on `langButton`: detection stops until the draft is sent,
     /// copied or swapped for another session's.
-    private var languageLocked = false
+    private var languageLocked = false { didSet { refreshLangButton() } }
     private let hintLabel = NSTextField(labelWithString: ComposerWindow.defaultHint)
     /// Shown with "Couldn't open Warp's input — text kept" after a send that
     /// stopped before pasting: copies the text that was going to be sent.
@@ -109,6 +109,9 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// The visible session's context (mirrors contexts[currentPID], like liveDictated).
     private var liveContext: ReplyContext?
     private let replyButton = NSButton()
+    let clearButton = NSButton() // hidden while there's nothing to clear
+    /// The pasted screenshot being read, until it becomes the context.
+    private var screenshotTask: Task<Void, Never>?
     private let contextBox = NSView()
     private let contextTitle = NSTextField(labelWithString: "")
     private let contextScroll = NSScrollView()
@@ -293,6 +296,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// The text area hugs the draft: 3 lines when empty, a line more as it
     /// wraps, up to `maxTextHeight`, then it scrolls. Top edge fixed, like the panels.
     private func fitTextHeight() {
+        refreshClearButton() // every change of draft ends up here
         guard !inLiveResize else { return } // the drag owns the size until it ends
         let content = draftHeight
         let target = min(max(content, minTextHeight), maxTextHeight)
@@ -602,6 +606,21 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         replyButton.target = self
         replyButton.action = #selector(pasteAsContext)
         container.addSubview(replyButton)
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        clearButton.isBordered = false
+        clearButton.bezelStyle = .accessoryBarAction
+        clearButton.controlSize = .small
+        clearButton.image = NSImage(systemSymbolName: "eraser", accessibilityDescription: "Clear")
+        clearButton.imagePosition = .imageLeading
+        clearButton.attributedTitle = NSAttributedString(string: "Clear  ⌘⇧⌫", attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+        clearButton.contentTintColor = .secondaryLabelColor
+        clearButton.target = self
+        clearButton.action = #selector(clearByHand)
+        clearButton.isHidden = true
+        container.addSubview(clearButton)
+        // Short on width, this one gives way.
+        replyButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         buildContextBox()
         container.addSubview(contextBox)
 
@@ -618,7 +637,9 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             coachPicker.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -6),
             replyButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             replyButton.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            replyButton.trailingAnchor.constraint(lessThanOrEqualTo: coachPicker.leadingAnchor, constant: -8),
+            replyButton.trailingAnchor.constraint(lessThanOrEqualTo: clearButton.leadingAnchor, constant: -8),
+            clearButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            clearButton.trailingAnchor.constraint(equalTo: coachPicker.leadingAnchor, constant: -12),
             contextBox.topAnchor.constraint(equalTo: container.topAnchor, constant: 30),
             contextBox.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
             contextBox.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
@@ -821,13 +842,17 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// same session.
     private func readScreenshot(_ image: CGImage) {
         let pid = currentPID
+        cancelScreenshot()
         hintLabel.stringValue = "Reading the screenshot…"
         hintLabel.textColor = .secondaryLabelColor
-        Task { [weak self] in
+        screenshotTask = Task { [weak self] in
             let text = (try? await ScreenText.recognize(image))?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let png = ScreenText.uploadPNG(image)
-            guard let self, self.currentPID == pid else { return }
+            guard let self, !Task.isCancelled else { return } // cleared, or another one was pasted
+            self.screenshotTask = nil
+            self.refreshClearButton()
+            guard self.currentPID == pid else { return }
             self.hintLabel.textColor = .tertiaryLabelColor
             self.hintLabel.stringValue = self.coachHint
             guard png != nil || !text.isEmpty else { NSSound.beep(); return }
@@ -835,6 +860,16 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             self.setContext(ReplyContext(text: text, source: .screenshot, image: png))
             self.makeFirstResponder(self.textView)
         }
+        refreshClearButton()
+    }
+
+    private func cancelScreenshot() {
+        guard let task = screenshotTask else { return }
+        task.cancel()
+        screenshotTask = nil
+        hintLabel.stringValue = coachHint
+        hintLabel.textColor = .tertiaryLabelColor
+        refreshClearButton()
     }
 
     @objc private func removeContext() {
@@ -844,6 +879,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
     /// A result was computed for the old context (or none), so it goes too.
     private func setContext(_ context: ReplyContext?) {
+        cancelScreenshot() // a newer choice wins over one still being read
         liveContext = context
         dismissCoach()
         renderContext()
@@ -870,6 +906,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             contextText.scroll(.zero)
         }
         contextBox.isHidden = liveContext == nil
+        refreshClearButton()
         if coachState == nil { hintLabel.stringValue = idleHint }
         contextHeight.constant = h
         contextGap.constant = h > 0 ? 8 : 0
@@ -929,7 +966,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     func clear() {
         hideSendFailure()
         if selection != nil { return endSelection() } // the session's own draft is untouched
-        textView.string = ""
+        replaceText("")
         fitTextHeight()
         languageLocked = false
         refreshDraftLanguage()
@@ -941,6 +978,43 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         liveContext = nil
         renderContext()
         if let cur = currentPID { drafts[cur] = ""; draftsDictated[cur] = liveDictated; contexts[cur] = nil } // the prompt was sent
+    }
+
+    /// Another draft takes the box. The undo history goes with the old one: ⌘Z must
+    /// never bring one session's text back into another's. Nor may a screenshot still
+    /// being read, or a failed send's Copy button.
+    private func replaceText(_ text: String) {
+        cancelScreenshot()
+        hideSendFailure()
+        textView.undoManager?.removeAllActions()
+        textView.string = text
+    }
+
+    /// The Clear button / ⌘⇧⌫: start over. The text goes as one edit, so ⌘Z brings
+    /// it back; its check is logged as unsent, like a draft deleted by hand.
+    @objc func clearByHand() {
+        guard !clearButton.isHidden else { NSSound.beep(); return }
+        speaker.stop()
+        if selection != nil { // text from another app: back to the session's own draft
+            flushUnsentCheck(for: Self.selectionKey)
+            endSelection()
+        } else {
+            textView.breakUndoCoalescing()
+            textView.insertText("", replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
+            languageLocked = false
+            refreshDraftLanguage()
+            setContext(nil) // drops a running check too
+            hintLabel.stringValue = coachHint
+            hintLabel.textColor = .tertiaryLabelColor
+        }
+        makeFirstResponder(textView)
+    }
+
+    private func refreshClearButton() {
+        clearButton.isHidden = textView.string.isEmpty && liveContext == nil && selection == nil && screenshotTask == nil
+        clearButton.toolTip = selection != nil
+            ? "Discard this selection and go back to your draft"
+            : "Clear your text, its corrections and the message you're answering. ⌘Z brings your text back"
     }
 
     /// Drop any pending grammar review + its marks/panel. A suggestion belongs to
@@ -1327,7 +1401,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             if showsCoachResult { coachStates[cur] = coachState } // back when its tab is
         }
         currentPID = pid
-        textView.string = drafts[pid] ?? ""
+        replaceText(drafts[pid] ?? "")
         fitTextHeight()
         languageLocked = false
         refreshDraftLanguage()
@@ -1516,7 +1590,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// Replace the visible draft and everything derived from it (the coach state
     /// is the caller's).
     private func loadDraft(_ text: String, dictated: Bool, context: ReplyContext?) {
-        textView.string = text
+        replaceText(text)
         liveDictated = dictated
         liveContext = context
         languageLocked = false
@@ -1743,7 +1817,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             // With nothing to explain, the result keeps the full width.
             let bare = r.isClean(for: draft) || r.isBareTranslation
             rows += coachRows(r, draft: draft, width: bare ? width : mainColumn)
-            if !bare { side = explanationRows(r, width: sideColumn) }
+            if !bare { side = explanationRows(r, width: sideColumn, stacked: split) }
             if !split {
                 rows += side
                 side = []
@@ -1816,7 +1890,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 
         if let asked = r.asked, !asked.isEmpty {
             rows.append(SeparatorLine())
-            rows.append(coachLabel("ASKED", size: 10, weight: .semibold, color: .tertiaryLabelColor))
+            rows.append(coachLabel("ASKED", size: 10, weight: .semibold, color: .secondaryLabelColor))
             for q in asked {
                 let str = NSMutableAttributedString(string: q.answered ? "✓ " : "✗ ", attributes: [
                     .font: NSFont.systemFont(ofSize: 12, weight: .bold),
@@ -1847,7 +1921,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         rows.append(SeparatorLine())
         rows.append(coachLabel(r.isReply ? (r.isTranslation ? "REPLY IN ENGLISH" : "REPLY")
                                : r.isTranslation ? "IN ENGLISH" : "CORRECTED", size: 10, weight: .semibold,
-                               color: .tertiaryLabelColor))
+                               color: .secondaryLabelColor))
         let sides = r.isTranslation ? nil : TrackChanges.sides(from: draft, to: r.native, size: 13)
         let corrected = sides.map { attributedLabel($0.corrected, width: width) }
             ?? coachLabel(r.native, size: 14, weight: .medium, color: .labelColor, width: width)
@@ -1856,31 +1930,27 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         return rows
     }
 
-    /// One compact line per change, the learning line, and the plan's focus.
-    private func explanationRows(_ r: CoachResult, width: CGFloat) -> [NSView] {
+    /// Each change (yours → corrected, and why), the learning line, and the plan's
+    /// focus. `stacked`: the narrow right column puts the why on its own line.
+    private func explanationRows(_ r: CoachResult, width: CGFloat, stacked: Bool) -> [NSView] {
         var rows: [NSView] = []
         // Plan + history from wingman-english's vault (local files, no model call).
         let insights = CoachInsights.snapshot()
         if !r.fixes.isEmpty {
             rows.append(SeparatorLine())
-            rows.append(coachLabel("CHANGES", size: 10, weight: .semibold, color: .tertiaryLabelColor))
+            rows.append(coachLabel("CHANGES", size: 10, weight: .semibold, color: .secondaryLabelColor))
             var seenNow: [String: Int] = [:]
             for fix in r.fixes.prefix(8) {
                 // A severity dot (red mistake / yellow slip); the text itself stays neutral.
                 let slip = TrackChanges.slipCategories.contains(fix.category)
-                let str = NSMutableAttributedString(string: "● ", attributes: [
-                    .font: NSFont.systemFont(ofSize: 10),
-                    .foregroundColor: slip ? TrackChanges.slipColor : NSColor.systemRed])
-                if fix.correction.isEmpty {
-                    str.append(NSAttributedString(string: fix.original, attributes: [
-                        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor,
-                        .strikethroughStyle: NSUnderlineStyle.single.rawValue]))
-                } else {
-                    str.append(NSAttributedString(string: fix.correction, attributes: [
-                        .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.labelColor]))
-                }
-                str.append(NSAttributedString(string: "    \(fix.reason) · \(CoachInsights.label(fix.category))", attributes: [
-                    .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+                let str = NSMutableAttributedString(string: "●\t", attributes: [
+                    .font: NSFont.systemFont(ofSize: 7), .baselineOffset: 2,
+                    .foregroundColor: slip ? TrackChanges.slipColor : TrackChanges.wrongColor])
+                let indent: CGFloat = 13 // everything lines up after the dot
+                str.append(TrackChanges.beforeAfter(fix.original, fix.correction, size: 12, width: width - indent - 4))
+                str.append(NSAttributedString(string: (stacked ? "\n" : "    ")
+                    + "\(fix.reason) · \(CoachInsights.label(fix.category))", attributes: [
+                    .font: NSFont.systemFont(ofSize: 12), .foregroundColor: TrackChanges.whyColor]))
                 if let insights {
                     seenNow[fix.category, default: 0] += 1
                     var badges: [String] = []
@@ -1894,21 +1964,33 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
                             .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.systemPurple]))
                     }
                 }
+                let first = NSMutableParagraphStyle()
+                first.headIndent = indent
+                first.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
+                str.addAttribute(.paragraphStyle, value: first, range: NSRange(location: 0, length: str.length))
+                let next = (str.string as NSString).range(of: "\n") // the lines below the first
+                if next.location != NSNotFound {
+                    let below = NSMutableParagraphStyle()
+                    below.headIndent = indent
+                    below.firstLineHeadIndent = indent
+                    str.addAttribute(.paragraphStyle, value: below, range: NSRange(location: next.upperBound, length: str.length - next.upperBound))
+                }
                 rows.append(attributedLabel(str, width: width))
             }
         }
 
         if !r.pattern.isEmpty || !r.why.isEmpty || !r.spanishTransfer.isEmpty {
             rows.append(SeparatorLine())
+            rows.append(coachLabel("MAIN LESSON", size: 10, weight: .semibold, color: .secondaryLabelColor))
             if !r.pattern.isEmpty {
                 rows.append(coachLabel("💡 " + r.pattern, size: 13, weight: .semibold, color: .labelColor, width: width))
             }
             if !r.why.isEmpty {
-                rows.append(coachLabel(r.why, size: 12, color: .secondaryLabelColor, width: width))
+                rows.append(coachLabel(r.why, size: 12, color: TrackChanges.whyColor, width: width))
             }
             if !r.spanishTransfer.isEmpty {
-                rows.append(coachLabel("From Spanish: " + r.spanishTransfer, size: 11,
-                                       color: .tertiaryLabelColor, width: width))
+                rows.append(coachLabel("From Spanish: " + r.spanishTransfer, size: 12,
+                                       color: TrackChanges.whyColor, width: width))
             }
         }
         if let insights, !insights.targetForms.isEmpty {
@@ -1968,6 +2050,10 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         }
         if mods == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "c" {
             copyForElsewhere()
+            return true
+        }
+        if mods == [.command, .shift], event.keyCode == 51 { // ⌘⇧⌫
+            clearByHand()
             return true
         }
         if mods == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "v" {
@@ -2325,7 +2411,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         menu.addItem(withTitle: "Shortcuts", action: nil, keyEquivalent: "").isEnabled = false
         for line in ["⌘K\tcheck English / suggest reply", "⇧↵\tnewline", "⌥↵\tsend as typed",
                      "⌘⇧C\tcopy", "⌘⇧V\treply to copied message", "⌥⌘S\tread aloud",
-                     "⌘T\tWarp / copy", "⎋\tclose panel, then composer"] {
+                     "⌘⇧⌫\tclear everything", "⌘T\tWarp / copy", "⎋\tclose panel, then composer"] {
             let item = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
             let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
             let tabs = NSMutableParagraphStyle()

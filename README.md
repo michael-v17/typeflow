@@ -123,6 +123,7 @@ On first launch, grant **Accessibility** (System Settings → Privacy & Security
 | Check English / suggest a reply | **⌘K** |
 | Reply to the copied message | **⌘⇧V** |
 | Copy instead of sending | **⌘⇧C** |
+| Clear everything (⌘Z brings the text back) | **⌘⇧⌫** or **Clear** |
 | Read aloud | **⌥⌘S** |
 | Switch between sending to Warp and copying | **⌘T** |
 | Close the panel, then the composer | **⎋** (Escape) |

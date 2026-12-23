@@ -18,11 +18,16 @@ final class TrackChangesTests: XCTestCase {
         return out
     }
 
-    func testSidesStrikeTheRemovedWordAndAddTheNewOne() throws {
+    /// The colored words of the writer's side.
+    private func wrong(in s: NSAttributedString) -> [String: NSColor] {
+        marked(s, .foregroundColor).filter { $0.value != .labelColor }
+    }
+
+    func testSidesColorTheRemovedWordAndTheNewOne() throws {
         let (mine, corrected) = try XCTUnwrap(TrackChanges.sides(from: draft, to: native, size: 13))
         XCTAssertEqual(mine.string, draft)
         XCTAssertEqual(corrected.string, native)
-        XCTAssertEqual(marked(mine, .strikethroughStyle), ["return": NSColor.systemRed])
+        XCTAssertEqual(wrong(in: mine), ["return": TrackChanges.wrongColor])
         let added = corrected.attribute(.foregroundColor, at: (native as NSString).range(of: "returns").location,
                                         effectiveRange: nil) as? NSColor
         XCTAssertEqual(added, NSColor.systemGreen)
@@ -30,7 +35,7 @@ final class TrackChangesTests: XCTestCase {
 
     func testCapitalsAndPunctuationAreSlipsNotMistakes() throws {
         let (mine, corrected) = try XCTUnwrap(TrackChanges.sides(from: "hello world", to: "Hello world.", size: 13))
-        XCTAssertEqual(marked(mine, .strikethroughStyle), ["hello": TrackChanges.slipColor])
+        XCTAssertEqual(wrong(in: mine), ["hello": TrackChanges.slipColor])
         for word in ["Hello", "."] {
             let at = (corrected.string as NSString).range(of: word).location
             XCTAssertEqual(corrected.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor,
@@ -45,7 +50,7 @@ final class TrackChangesTests: XCTestCase {
 
     func testCurlyAndStraightQuotesAreTheSameWord() throws {
         let (mine, corrected) = try XCTUnwrap(TrackChanges.sides(from: "I don’t know", to: "I don't know", size: 13))
-        XCTAssertTrue(marked(mine, .strikethroughStyle).isEmpty)
+        XCTAssertTrue(wrong(in: mine).isEmpty)
         XCTAssertEqual(corrected.string, "I don't know")
     }
 
