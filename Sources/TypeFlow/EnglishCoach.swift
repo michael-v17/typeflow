@@ -174,7 +174,7 @@ enum CoachProvider: Hashable {
         switch self {
         case .codex(let model): return model.rawValue
         case .claude(_, let model): return model.rawValue
-        case .antigravity: return "gemini-3.8-flash-low"
+        case .antigravity: return "gemini-helium-low"
         }
     }
 
@@ -182,8 +182,8 @@ enum CoachProvider: Hashable {
         switch self {
         case .codex: return "gpt-6-sol"
         case .claude: return ClaudeModel.sonnet.rawValue
-        // Not 3.1 Pro: it hit "no capacity" 503s when measured (2026-10-08).
-        case .antigravity: return "gemini-3.8-flash-medium"
+        // Not Hydrogen: 5 of 9 checks took over 75 s (2026-12-23).
+        case .antigravity: return "gemini-helium-medium"
         }
     }
 
@@ -216,8 +216,8 @@ enum CoachProvider: Hashable {
         case "gpt-6-sol": return "GPT-6 Sol"
         case ClaudeModel.haiku.rawValue: return "Haiku 5.5"
         case ClaudeModel.sonnet.rawValue: return "Sonnet 5.5"
-        case "gemini-3.8-flash-low": return "Gemini 3.8 Flash"
-        case "gemini-3.8-flash-medium": return "Gemini 3.8 Flash (medium)"
+        case "gemini-helium-low": return "Gemini Helium"
+        case "gemini-helium-medium": return "Gemini Helium (medium)"
         default: return model
         }
     }
@@ -244,7 +244,7 @@ enum CoachProvider: Hashable {
     /// Menu row: model + effort.
     var menuTitle: String {
         switch self {
-        case .antigravity: return "Gemini 3.8 Flash · low"
+        case .antigravity: return "Gemini Helium · low"
         default: return "\(Self.displayName(model: quickModel)) · \(Self.effort(model: quickModel))"
         }
     }
@@ -256,7 +256,7 @@ enum CoachProvider: Hashable {
         case .codex(.terra): return "Lighter rewrites, closer translations · ~4–5 s · ⌘K again: GPT-6 Sol"
         case .claude(_, .haiku): return "~8 s · ⌘K again: Sonnet 5.5"
         case .claude(_, .sonnet): return "~5 s · most consistent Claude"
-        case .antigravity: return "~10–25 s · ⌘K again: Flash medium"
+        case .antigravity: return "~6–10 s · ⌘K again: Helium medium"
         }
     }
 

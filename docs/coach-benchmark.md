@@ -14,6 +14,24 @@ No Apple provider. **Update 2026-10-08:** a Claude fallback was added for when t
 runs low — the composer's `⌘K` picker → a Claude account (or Antigravity · Gemini 3.8 Flash, spot-checked: 10–25 s, same miss on the broken question). The owner picked Haiku 5.5 at medium for the quick
 check (Sonnet 5.5 low for ⌘K again); Luna stays the default.
 
+## 2026-12-23 — Antigravity: Gemini Helium
+
+**Decision: Helium low for the check, Helium medium for ⌘K again.** `agy` 1.6.3 no longer offers Gemini 3.8 Flash,
+so the Antigravity option failed on every check. `agy models` lists the current ids.
+
+3 invented drafts, one run each, five runs at a time, stopped at 75 s:
+
+| Model | Answered | Seconds |
+|---|---|---|
+| **Helium low** | **3 of 3** | **6.4, 7.2, 10.4** |
+| Helium medium | 3 of 3 | 9.6, 10.7, 14.3 |
+| Hydrogen low | 1 of 3 | 18.3 |
+| Hydrogen medium | 1 of 3 | 21.9 |
+| Hydrogen high | 2 of 3 | 40.0, 48.5 |
+
+- One at a time, Helium low took 6.6 s for a check, 8.4 s for a reply and 4.1 s for a translation; medium took 9.0 s.
+- Low and medium gave nearly the same rewrites. Not compared with Luna or Terra on the same drafts.
+
 ## 2026-12-23 — up to 12 changes, most important first
 
 **Decision: list up to 12 changes, have the model rate each one (high, medium, low), and sort in the app.**
