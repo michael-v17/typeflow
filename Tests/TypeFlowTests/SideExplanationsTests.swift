@@ -103,6 +103,41 @@ final class SideExplanationsTests: XCTestCase {
         XCTAssertNil(window.coachColumns.side)
     }
 
+    private func changeList(in view: NSView) -> NestedScrollView? {
+        (view as? NestedScrollView) ?? view.subviews.lazy.compactMap { self.changeList(in: $0) }.first
+    }
+
+    /// Past five changes the list scrolls in place, in one column or two.
+    func testManyChangesScrollAndTheLessonStaysBelow() throws {
+        let few = result
+        show(split: true, width: 1500)
+        XCTAssertNil(changeList(in: window.contentView!)) // four fit
+        for split in [true, false] {
+            result.fixes = (0..<5).map { few.fixes[$0 % 4] }
+            show(split: split, width: 1500)
+            XCTAssertNil(changeList(in: window.contentView!))
+            let fiveHigh = window.frame.height
+            result.fixes = (0..<12).map { few.fixes[$0 % 4] }
+            show(split: split, width: 1500)
+            let list = try XCTUnwrap(changeList(in: window.contentView!))
+            if split { // the list doesn't widen its column
+                XCTAssertEqual(try XCTUnwrap(window.coachColumns.side).width, floor(1460 * 0.42), accuracy: 1)
+            }
+            let column = try XCTUnwrap(list.superview?.enclosingScrollView)
+            XCTAssertLessThanOrEqual(column.documentView!.frame.height, column.contentView.bounds.height + 1) // only the list scrolls
+            XCTAssertLessThanOrEqual(list.documentView!.subviews[0].subviews.map(\.frame.maxX).max()!, list.contentView.bounds.width + 1)
+            XCTAssertEqual((list.documentView as? FlippedView)?.subviews.first?.subviews.count, 12)
+            XCTAssertGreaterThan(list.documentView!.frame.height, list.frame.height * 1.8)
+            XCTAssertLessThan(window.frame.height, fiveHigh + 40) // about half a row more
+            // Moved directly: a window that isn't on screen ignores scroll events.
+            list.contentView.scroll(to: NSPoint(x: 0, y: list.documentView!.frame.height - list.contentView.bounds.height))
+            snapshot(split ? "changes-12-split-scrolled" : "changes-12-stacked-scrolled")
+            list.documentView?.scroll(.zero)
+            snapshot(split ? "changes-12-split" : "changes-12-stacked")
+        }
+        result = few
+    }
+
     /// `TYPEFLOW_SNAPSHOTS=<dir>` saves what the window draws, off screen.
     private func snapshot(_ name: String) {
         guard let dir = ProcessInfo.processInfo.environment["TYPEFLOW_SNAPSHOTS"], let view = window.contentView,

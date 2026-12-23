@@ -67,6 +67,16 @@ final class CoachProcessTests: XCTestCase {
         XCTAssertEqual(pb.data(forType: .png), Data([1, 2, 3]))
     }
 
+    func testTheMostImportantFixesComeFirst() {
+        let fixes = zip(1..., ["low", "medium", "high", "medium", nil, "high"]).map {
+            CoachFix(original: "\($0)", correction: "x", reason: "", category: "unclassified", weight: $1)
+        }
+        let ranked = EnglishCoach.ranked(fixes)
+        XCTAssertEqual(ranked.map(\.original), ["3", "6", "2", "4", "5", "1"]) // the draft's order within a weight
+        XCTAssertTrue(ranked.allSatisfy { $0.weight == nil }) // never logged
+        XCTAssertEqual(EnglishCoach.ranked(fixes + fixes + fixes).count, EnglishCoach.maxFixes)
+    }
+
     func testACopyFromAnExcludedFolderIsNotLogged() throws {
         let vault = tmp.appendingPathComponent("TypeFlowTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
@@ -77,7 +87,7 @@ final class CoachProcessTests: XCTestCase {
             if let old { setenv("WINGMAN_ENGLISH_VAULT", old, 1) } else { unsetenv("WINGMAN_ENGLISH_VAULT") }
             try? FileManager.default.removeItem(at: vault)
         }
-        let result = CoachResult(intent: "", score: 80, native: "Hi.", fixes: [], why: "", pattern: "", spanishTransfer: "")
+        let result = CoachResult(intent: "", score: 80, native: "Hi.", fixes: Array(repeating: CoachFix(original: "hi", correction: "Hi", reason: "", category: "unclassified"), count: 9), why: "", pattern: "", spanishTransfer: "")
         let copy = ComposerSend(text: "Hi.", draft: "hi", dictated: false, coach: result, corrected: true,
                                 cwd: nil, destination: .clipboard)
         let log = vault.appendingPathComponent("corpus/typeflow").path
@@ -85,5 +95,9 @@ final class CoachProcessTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: log))
         WingmanEnglishLog.record(copy, from: "/tmp/other")
         XCTAssertTrue(FileManager.default.fileExists(atPath: log))
+        // Only the top fixes are kept, so the weekly counts stay comparable.
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: log).first)
+        let text = try String(contentsOfFile: log + "/" + file, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "\"original\"").count - 1, WingmanEnglishLog.loggedFixes)
     }
 }

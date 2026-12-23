@@ -8,6 +8,9 @@ struct CoachFix: Codable, Equatable {
     /// One of `EnglishCoach.categories` — wingman-english's closed taxonomy slugs.
     /// A hint only: wingman-english's /diagnose re-classifies before counting.
     let category: String
+    /// "high" | "medium" | "low", as the coach rates it. Only sorts the list
+    /// (`EnglishCoach.ranked`), which then drops it: it's never logged.
+    var weight: String? = nil
 }
 
 /// Reply mode: one question or request in the message being answered.
@@ -40,7 +43,8 @@ struct CoachResult: Codable, Equatable {
     let intent: String
     let score: Int?
     let native: String
-    let fixes: [CoachFix]
+    /// Most important first.
+    var fixes: [CoachFix]
     let why: String
     let pattern: String
     let spanishTransfer: String
@@ -724,6 +728,18 @@ final class EnglishCoach {
         return dir
     }
 
+    nonisolated static let maxFixes = 12
+
+    /// Most important first, the draft's order within the same weight. The app sorts:
+    /// asked to order the list itself, the model mostly kept the draft's order.
+    nonisolated static func ranked(_ fixes: [CoachFix]) -> [CoachFix] {
+        let order = ["high": 0, "medium": 1, "low": 2]
+        return fixes.enumerated()
+            .sorted { (order[$0.element.weight ?? ""] ?? 1, $0.offset) < (order[$1.element.weight ?? ""] ?? 1, $1.offset) }
+            .prefix(maxFixes)
+            .map { var fix = $0.element; fix.weight = nil; return fix }
+    }
+
     /// Drop no-op fixes ("check" → "check") the model sometimes emits, and
     /// straighten its typographic quotes: the composer types straight ones (smart
     /// quotes are off so code survives), and Don't vs Don’t is not a mistake.
@@ -732,12 +748,12 @@ final class EnglishCoach {
     private static func cleaned(_ r: CoachResult) -> CoachResult {
         let fixes = r.fixes
             .map { CoachFix(original: $0.original, correction: straight($0.correction),
-                            reason: unescaped($0.reason), category: $0.category) }
+                            reason: unescaped($0.reason), category: $0.category, weight: $0.weight) }
             .filter { !$0.original.isEmpty && straight($0.original) != $0.correction }
         let asked = r.asked?.map {
             CoachQuestion(question: unescaped($0.question), kind: $0.kind, answered: $0.answered, note: unescaped($0.note))
         }
-        return CoachResult(intent: unescaped(r.intent), score: r.score, native: straight(r.native), fixes: fixes,
+        return CoachResult(intent: unescaped(r.intent), score: r.score, native: straight(r.native), fixes: ranked(fixes),
                            why: unescaped(r.why), pattern: unescaped(r.pattern),
                            spanishTransfer: unescaped(r.spanishTransfer), asked: asked)
     }
@@ -782,7 +798,7 @@ final class EnglishCoach {
         - Mostly English with some Spanish words or phrases: score the English part as usual and give its mistakes their own fixes. Translate each Spanish span in place inside native, with one fix per span: original = only the Spanish words, reason "Spanish → English", category "l1-switch".
         - native is ALWAYS English.
         - score 0-100 (minor -1..-5: punctuation, slightly unnatural wording; medium -6..-15: tense, awkward structure, Spanish-style structure; major -16..-40: broken grammar or unclear intent).
-        - fixes: one per change between the text and native, each at the smallest span: a word or a short phrase, NEVER a whole sentence or clause. When native restructures a sentence, list the separate changes that matter most (up to 5), each with its own short original. original must be copied verbatim from the text and differ from correction. reason: 2-5 words. category: the closest slug ("l1-switch" for Spanish translated in place; "false-friends-and-calques" for a single-word false friend or an English phrase built like Spanish; "unclassified" if none fits).
+        - fixes: one per change between the text and native, each at the smallest span: a word or a short phrase, NEVER a whole sentence or clause. When native restructures a sentence, list its separate changes, each with its own short original. Up to 12, one per real change: never pad, repeat or split a change to reach a number. original must be copied verbatim from the text and differ from correction. reason: 2-5 words. category: the closest slug ("l1-switch" for Spanish translated in place; "false-friends-and-calques" for a single-word false friend or an English phrase built like Spanish; "unclassified" if none fits). weight: "high" = it changes the meaning, confuses the reader or is broken grammar; "medium" = a native speaker would notice it; "low" = punctuation, capitals, spelling or small style.
         - why: 1-2 sentences on the most important rule or native intuition. Do not repeat the pattern.
         - pattern: one short reusable rule or phrase.
         - spanish_transfer: the Spanish structure that carried over, or "".
@@ -814,9 +830,10 @@ final class EnglishCoach {
           "score":{"type":["integer","null"]},
           "native":{"type":"string"},
           "fixes":{"type":"array","items":{"type":"object","additionalProperties":false,
-            "required":["original","correction","reason","category"],
+            "required":["original","correction","reason","category","weight"],
             "properties":{"original":{"type":"string"},"correction":{"type":"string"},"reason":{"type":"string"},
-              "category":{"type":"string","enum":\(categoriesJSON)}}}},
+              "category":{"type":"string","enum":\(categoriesJSON)},
+              "weight":{"type":"string","enum":["high","medium","low"]}}}},
           "why":{"type":"string"},
           "pattern":{"type":"string"},
           "spanish_transfer":{"type":"string"}}}
@@ -836,7 +853,7 @@ final class EnglishCoach {
         - Single-word false friends (check EVERY word, including the first one; this writer makes these often): an English word used with the meaning of the Spanish word it looks like is a mistake even when the sentence is grammatical. actually = actualmente (currently, right now); eventually = eventualmente (possibly, sometimes); assist = asistir (attend); realize = realizar (carry out, do); pretend = pretender (intend, try to); sensible = sensible (sensitive); discuss = discutir (argue); advise = avisar (let know); support = soportar (put up with); library = librería (bookstore); compromise = compromiso (commitment). Test: does the Spanish meaning fit the sentence? "Actually" that describes how things are now (an ongoing state, "since …", "these days") and doesn't contradict something said before means actualmente: it is wrong, and native says "Right now" or "Currently" instead. Example: "Actually the build is broken since Monday" → native "Right now the build has been broken since Monday", with a fix original "Actually", correction "Right now", reason "actualmente = currently", category "false-friends-and-calques". Give each false friend its own fix like that: original = only that word, reason naming the Spanish word.
         - native is ALWAYS English.
         - score: the English of the draft, 0-100 (minor -1..-5: punctuation, slightly unnatural wording; medium -6..-15: tense, awkward structure, Spanish-style structure; major -16..-40: broken grammar or unclear intent). Notes-style drafts are graded on their English, not on being short. Mostly Spanish (MORE THAN HALF of the words are Spanish): score = null; fixes = [].
-        - fixes: language mistakes only, in the draft's own words: one per change at the smallest span, a word or a short phrase, NEVER a whole sentence or clause, up to 5. Words native adds to answer the message, or reorders to lead with the answer, are NOT fixes. original must be copied verbatim from the draft and differ from correction. reason: 2-5 words. category: the closest slug ("l1-switch" for a Spanish span inside an English draft, reason "Spanish → English"; "false-friends-and-calques" for a single-word false friend or an English phrase built like Spanish; "unclassified" if none fits).
+        - fixes: language mistakes only, in the draft's own words: one per change at the smallest span, a word or a short phrase, NEVER a whole sentence or clause. Up to 12, one per real change: never pad, repeat or split a change to reach a number. Words native adds to answer the message, or reorders to lead with the answer, are NOT fixes. original must be copied verbatim from the draft and differ from correction. reason: 2-5 words. category: the closest slug ("l1-switch" for a Spanish span inside an English draft, reason "Spanish → English"; "false-friends-and-calques" for a single-word false friend or an English phrase built like Spanish; "unclassified" if none fits). weight: "high" = it changes the meaning, confuses the reader or is broken grammar; "medium" = a native speaker would notice it; "low" = punctuation, capitals, spelling or small style.
         - why: 1-2 sentences on the most important thing about answering this message well: how it was asked and how native leads, or a key phrasing point. Do not repeat the pattern.
         - pattern: one short reusable rule, e.g. "Yes-no question: lead with yes or no, then the condition."
         - spanish_transfer: the Spanish structure that carried over, or "".
@@ -856,9 +873,10 @@ final class EnglishCoach {
           "score":{"type":["integer","null"]},
           "native":{"type":"string"},
           "fixes":{"type":"array","items":{"type":"object","additionalProperties":false,
-            "required":["original","correction","reason","category"],
+            "required":["original","correction","reason","category","weight"],
             "properties":{"original":{"type":"string"},"correction":{"type":"string"},"reason":{"type":"string"},
-              "category":{"type":"string","enum":\(categoriesJSON)}}}},
+              "category":{"type":"string","enum":\(categoriesJSON)},
+              "weight":{"type":"string","enum":["high","medium","low"]}}}},
           "why":{"type":"string"},
           "pattern":{"type":"string"},
           "spanish_transfer":{"type":"string"}}}

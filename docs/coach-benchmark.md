@@ -14,6 +14,24 @@ No Apple provider. **Update 2026-10-08:** a Claude fallback was added for when t
 runs low — the composer's `⌘K` picker → a Claude account (or Antigravity · Gemini 3.8 Flash, spot-checked: 10–25 s, same miss on the broken question). The owner picked Haiku 5.5 at medium for the quick
 check (Sonnet 5.5 low for ⌘K again); Luna stays the default.
 
+## 2026-12-23 — up to 12 changes, most important first
+
+**Decision: list up to 12 changes, have the model rate each one (high, medium, low), and sort in the app.**
+A third of recent English checks (27 of 84) stopped at exactly five.
+
+8 long real drafts (543–1,197 characters), one run each, Terra medium in Fast mode:
+
+| Prompt | Median | Slowest | Changes listed |
+|---|---|---|---|
+| Up to 5 | 6.3 s | 7.1 s | 5–8 |
+| Up to 12, "order them by importance" | 7.9 s | 8.6 s | 7–12 |
+| **Up to 12, each one rated** | **8.2 s** | **8.7 s** | **7–12** |
+
+- Asked to order the list itself, the model kept the draft's order exactly in 5 of 8. Rating works.
+- Every `original` was copied verbatim, so each change can be shown next to the writer's words.
+- The format was also checked on one invented draft with Luna, Sol, Haiku and Gemini. The timed version
+  rated with 1–3 instead of words; the final wording wasn't timed on the 8 drafts.
+
 ## 2026-12-22 — translation only for Spanish drafts
 
 **Decision: the first ⌘K on a mostly-Spanish draft only translates it.** ⌘K again still runs the full check

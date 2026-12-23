@@ -1860,9 +1860,9 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         for row in rows {
             stack.addArrangedSubview(row)
             row.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            // Full-width hairlines; constrained only once inside the stack (an
+            // Full-width hairlines and lists; constrained only once inside the stack (an
             // anchor pair with no common ancestor throws — see populateGrammarPanel).
-            if row is SeparatorLine { row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+            if row is SeparatorLine || row is NestedScrollView { row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         }
         scroll.isHidden = rows.isEmpty
         stack.layoutSubtreeIfNeeded()
@@ -1956,16 +1956,21 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         let insights = CoachInsights.snapshot()
         if !r.fixes.isEmpty {
             rows.append(SeparatorLine())
-            rows.append(coachLabel("CHANGES", size: 10, weight: .semibold, color: .secondaryLabelColor))
+            // Past the first few, the list scrolls, so the main lesson stays in view.
+            let scrolls = r.fixes.count > Self.shownChanges
+            rows.append(coachLabel(scrolls ? "CHANGES · \(r.fixes.count)" : "CHANGES", size: 10, weight: .semibold,
+                                   color: .secondaryLabelColor))
+            let listWidth = scrolls ? width - Self.scrollerWidth : width
+            var changes: [NSView] = []
             var seenNow: [String: Int] = [:]
-            for fix in r.fixes.prefix(8) {
+            for (i, fix) in r.fixes.enumerated() {
                 // A severity dot (red mistake / yellow slip); the text itself stays neutral.
                 let slip = TrackChanges.slipCategories.contains(fix.category)
                 let str = NSMutableAttributedString(string: "●\t", attributes: [
                     .font: NSFont.systemFont(ofSize: 7), .baselineOffset: 2,
                     .foregroundColor: slip ? TrackChanges.slipColor : TrackChanges.wrongColor])
                 let indent: CGFloat = 13 // everything lines up after the dot
-                str.append(TrackChanges.beforeAfter(fix.original, fix.correction, size: 12, width: width - indent - 4))
+                str.append(TrackChanges.beforeAfter(fix.original, fix.correction, size: 12, width: listWidth - indent - 4))
                 str.append(NSAttributedString(string: (stacked ? "\n" : "    ")
                     + "\(fix.reason) · \(CoachInsights.label(fix.category))", attributes: [
                     .font: NSFont.systemFont(ofSize: 12), .foregroundColor: TrackChanges.whyColor]))
@@ -1974,7 +1979,8 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
                     var badges: [String] = []
                     if insights.targetForms.contains(fix.category) { badges.append("🎯") }
                     let total = insights.weekCounts[fix.category, default: 0] + seenNow[fix.category]!
-                    if total >= CoachInsights.repeatThreshold, fix.category != "l1-switch" {
+                    // Only the logged ones: the others won't be in the next check's count.
+                    if i < WingmanEnglishLog.loggedFixes, total >= CoachInsights.repeatThreshold, fix.category != "l1-switch" {
                         badges.append("↻ \(CoachInsights.ordinal(total)) this week")
                     }
                     if !badges.isEmpty {
@@ -1993,8 +1999,9 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
                     below.firstLineHeadIndent = indent
                     str.addAttribute(.paragraphStyle, value: below, range: NSRange(location: next.upperBound, length: str.length - next.upperBound))
                 }
-                rows.append(attributedLabel(str, width: width))
+                changes.append(attributedLabel(str, width: listWidth))
             }
+            rows += scrolls ? [changeList(changes)] : changes
         }
 
         if !r.pattern.isEmpty || !r.why.isEmpty || !r.spanishTransfer.isEmpty {
@@ -2018,6 +2025,23 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
                                    size: 11, color: .systemPurple, width: width))
         }
         return rows
+    }
+
+    private static let shownChanges = 5
+    /// Room for a scroll bar that's always visible (System Settings → Appearance).
+    private static let scrollerWidth: CGFloat = 16
+
+    /// The changes in their own scroll area. It ends halfway through a line of text, so
+    /// it's clear that there are more below.
+    private func changeList(_ rows: [NSView]) -> NSView {
+        let scroll = NestedScrollView(), stack = NSStackView()
+        configureCoachColumn(scroll, stack)
+        _ = fill(stack, in: scroll, with: rows)
+        let heights = rows.map(\.fittingSize.height)
+        let height = heights.prefix(Self.shownChanges).reduce(0, +) + CGFloat(Self.shownChanges) * stack.spacing
+            + heights[Self.shownChanges] - 8
+        scroll.heightAnchor.constraint(equalToConstant: height.rounded()).isActive = true
+        return scroll
     }
 
     private func attributedLabel(_ text: NSAttributedString, width: CGFloat) -> NSTextField {
@@ -2522,6 +2546,19 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
 /// Escape needs explicit handling because NSTextView normally maps it to
 /// `cancelOperation:` (used to dismiss completion popups) and swallows the
 /// event before it can reach the window's keyDown override.
+/// A list that scrolls inside a scrolling column: at either end, the column takes over.
+final class NestedScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        let y = contentView.bounds.minY
+        let end = (documentView?.frame.height ?? 0) - contentView.bounds.height
+        if (event.scrollingDeltaY > 0 && y <= 0) || (event.scrollingDeltaY < 0 && y >= end - 0.5) {
+            nextResponder?.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
 /// Document view for the coaching scroll view — flipped so content pins to the top.
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }

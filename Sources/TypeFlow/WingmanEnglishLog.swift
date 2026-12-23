@@ -127,12 +127,17 @@ enum WingmanEnglishLog {
         }
     }
 
+    /// The log keeps the most important fixes of each check. More would make this week's
+    /// counts jump against the weeks when the coach listed no more than five.
+    static let loggedFixes = 5
+
     /// Best-effort: a logging failure must never block or fail a send.
     /// `from`: the session the draft was written in, when `send.cwd` leaves it out (a
     /// copy goes nowhere in particular). Its folder can be excluded from the log too.
     static func record(_ send: ComposerSend, from: String? = nil) {
-        guard let coach = send.coach,
+        guard var coach = send.coach,
               let vault = activeVault() else { return }
+        coach.fixes = Array(coach.fixes.prefix(loggedFixes))
         if let cwd = send.cwd ?? from, isSkipped(cwd, vaultConfig(vault)) { return }
 
         let iso = ISO8601DateFormatter()
