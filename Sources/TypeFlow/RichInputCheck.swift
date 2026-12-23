@@ -115,14 +115,18 @@ enum RichInputCheck {
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &value) == .success
         else { return [] }
-        return value as? [AXUIElement] ?? []
+        let found = value as? [AXUIElement] ?? []
+        found.forEach { AXUIElementSetMessagingTimeout($0, answerTimeout) }
+        return found
     }
 
     private static func element(_ el: AXUIElement, _ attr: String) -> AXUIElement? {
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(el, attr as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        let found = value as! AXUIElement
+        AXUIElementSetMessagingTimeout(found, answerTimeout) // each element has its own
+        return found
     }
 
     private static func string(_ el: AXUIElement, _ attr: String) -> String? {

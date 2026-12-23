@@ -98,6 +98,8 @@ enum WarpInjector {
     private static let pasteTimeout: TimeInterval = 2
     /// How long to wait for a frozen Warp, at each step.
     private static let frozenLimit: TimeInterval = 5
+    /// A send from ⌃G to ↵ takes ~0.3 s; past this, Warp stalled.
+    private static let slowSend: TimeInterval = 0.8
     private static let postSubmitMicros: UInt32 = 80_000    // 80ms before closing Rich Input
 
     /// Returns true if Accessibility is already granted; otherwise triggers
@@ -143,6 +145,8 @@ enum WarpInjector {
             return before.answered ? .yes : .noAnswer
         }
         guard before.answered else { throw InjectError.warpNotResponding }
+        let tab = TmuxSender.normalize(WarpInspector.focusedWindowTitle())
+        let started = Date()
         sendKey(keyCode: UInt16(kVK_ANSI_G), modifiers: .maskControl, to: warp)
         let check = RichInputCheck.waitUntilOpened(warp, from: before, timeout: richInputTimeout,
                                                    frozenLimit: frozenLimit)
@@ -159,7 +163,8 @@ enum WarpInjector {
         let watch = PasteWatch(wasRead: { borrowed.wasRead }, answers: { RichInputCheck.answers(warp) })
         let taken = RichInputCheck.wait(timeout: pasteTimeout, frozenLimit: frozenLimit, every: 0.01, watch.ask) == .yes
         log("send: paste \(taken ? "taken" : "NOT confirmed") after \(Int(Date().timeIntervalSince(pastedAt) * 1000)) ms")
-        guard taken else {
+        // Something copied meanwhile may be what Warp pasted: never submit that.
+        guard taken, borrowed.isOurs else {
             restoreLater(borrowed, watch: watch, warp: warp)
             throw InjectError.pasteNotConfirmed
         }
@@ -167,6 +172,14 @@ enum WarpInjector {
         // 5. Restore pasteboard, and ↵ — submit.
         borrowed.giveBack()
         if autoSubmit {
+            // Another tab in front by now would get the ↵. Usually its own input is
+            // closed; after a stall, long enough to switch, the title must match too.
+            guard RichInputCheck.snapshot(of: warp).editorMenuEnabled == true,
+                  Date().timeIntervalSince(started) < slowSend
+                    || TmuxSender.normalize(WarpInspector.focusedWindowTitle()) == tab else {
+                log("send: Rich Input is not in front anymore, not submitted")
+                throw InjectError.pasteNotConfirmed
+            }
             sendKey(keyCode: UInt16(kVK_Return), modifiers: [], to: warp)
             usleep(postSubmitMicros)
 
@@ -216,6 +229,9 @@ enum WarpInjector {
             ours = pb.changeCount
         }
 
+        /// Whether our text is still what a ⌘V would paste.
+        var isOurs: Bool { pb.changeCount == ours }
+
         /// Whether any app has read the text yet.
         var wasRead: Bool { lock.withLock { read } }
 
@@ -230,7 +246,7 @@ enum WarpInjector {
         /// Puts the user's pasteboard back, unless something newer was copied.
         func giveBack() {
             if Self.pending === self { Self.pending = nil }
-            if pb.changeCount == ours { SelectedText.restoreClipboard(saved, to: pb) }
+            if isOurs { SelectedText.restoreClipboard(saved, to: pb) }
         }
     }
 

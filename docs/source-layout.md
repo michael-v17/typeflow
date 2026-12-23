@@ -22,11 +22,11 @@ What each file in `Sources/TypeFlow/` does. The overview and the diagram are in 
 | `Translator.swift` | English ↔ Spanish with Apple's on-device Translation framework |
 | `Speaker.swift` | Read aloud with Apple's on-device voices |
 | `ReadAloudPanel.swift` | ⌥⌘R's player |
-| `GhostCompleter.swift` | **Dormant** — on-device Foundation Models phrase completion |
+| `GhostCompleter.swift` | On-device Foundation Models phrase completion, when there is no word to finish |
 | `WarpInjector.swift` | The send path — keystroke synthesis into Warp's Rich Input, submitted only once Warp took the paste (`PasteWatch`) |
 | `RichInputCheck.swift` | Confirms ⌃G opened Rich Input before anything is pasted |
 | `TmuxSender.swift` | Sends to a `claude` inside tmux through tmux itself, and decides when that's safe |
-| `WarpInspector.swift` | Reads Warp's focused-window title for session-following |
+| `WarpInspector.swift` | Reads Warp's active tab (its session database, else the window title) for session-following |
 | `ProcessWatcher.swift` | `libproc` detection of `claude` sessions (adaptive polling) |
 | `HotKey.swift` | Carbon hotkeys (⌥Space and the any-app shortcut table), and the double-tapped ⌥ ⌥ |
 | `PTYWriter.swift` | **Legacy** — the old PTY-write path, not used |

@@ -76,7 +76,7 @@ enum TmuxSender {
 
     /// Letters and digits only: claude's title starts with a spinner that changes
     /// between two reads.
-    private static func normalize(_ s: String?) -> String {
+    static func normalize(_ s: String?) -> String {
         (s ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
@@ -155,6 +155,13 @@ enum TmuxSender {
     /// Pastes `text` into the pane and submits it.
     /// `server` picks another tmux server (tests use a throwaway one).
     static func send(_ text: String, to pane: String, server: [String] = []) -> Delivery {
+        // Synchronized panes would all take the Enter; one with input off ignores
+        // everything, without an error.
+        func takesInputAlone() -> Bool {
+            run(server + ["display-message", "-p", "-t", pane, "#{pane_synchronized}#{pane_input_off}"])?
+                .trimmingCharacters(in: .whitespacesAndNewlines) == "00"
+        }
+        guard takesInputAlone() else { return .failed }
         let buffer = "typeflow-\(UUID().uuidString)" // tmux shares buffers between all its clients
         // A pane scrolled back (copy mode) would take Enter as a copy-mode key.
         guard run(server + ["copy-mode", "-q", "-t", pane]) != nil,
@@ -165,6 +172,7 @@ enum TmuxSender {
             return .failed
         }
         usleep(postPasteMicros)
+        guard takesInputAlone() else { return .pasted }
         return run(server + ["send-keys", "-t", pane, "Enter"]) != nil ? .submitted : .pasted
     }
 

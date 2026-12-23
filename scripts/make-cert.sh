@@ -40,9 +40,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
 
 # Legacy PBE/MAC so macOS `security import` can read the PKCS12 (OpenSSL 3 default
 # MAC is incompatible with Apple's Security framework).
+# macOS's own openssl (LibreSSL) already writes that format and has no -legacy.
+LEGACY=""
+if openssl pkcs12 -help 2>&1 | grep -- "-legacy" >/dev/null; then LEGACY="-legacy"; fi
 openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" -out "$TMP/id.p12" \
     -name "$NAME" -passout pass:typeflow \
-    -legacy -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
+    $LEGACY -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
 
 security import "$TMP/id.p12" -k "$HOME/Library/Keychains/login.keychain-db" \
     -P typeflow -A -T /usr/bin/codesign

@@ -92,6 +92,7 @@ final class DoubleTap {
     private var monitors: [Any] = []
     private var downAt: TimeInterval?
     private var lastTap: TimeInterval?
+    private var lastFlags: NSEvent.ModifierFlags = []
     private static let maxPress: TimeInterval = 0.3
     private static let maxGap: TimeInterval = 0.4
 
@@ -112,7 +113,10 @@ final class DoubleTap {
     private func flagsChanged(_ event: NSEvent) {
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command, .function])
         let now = event.timestamp
+        defer { lastFlags = flags }
         if flags == modifier {
+            // What's left of a released ⌥⌘ chord isn't a tap.
+            guard lastFlags.isEmpty else { return reset() }
             downAt = now
         } else if flags.isEmpty, let down = downAt {
             downAt = nil

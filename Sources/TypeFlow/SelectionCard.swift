@@ -29,6 +29,13 @@ final class SelectionCard: NSPanel {
     /// Why it won't be pasted: something was clicked, typed or switched meanwhile,
     /// so the selection may be gone. Shown on the card.
     private var notPasted: String?
+    /// The clipboard's change count when the card opened: a correction doesn't
+    /// overwrite what was copied since.
+    private var clipboardAtStart = 0
+    /// The correction on the card, until it's logged.
+    private var unlogged: ComposerSend?
+    /// Counts the cards shown, so a delayed close can tell its own.
+    private var opened = 0
     /// The global monitors also see our own keys: the ⌘C that read the selection
     /// (it reaches them only once the card is up) and the ⌘V that pastes.
     private var ignoreInputUntil = Date.distantPast
@@ -159,6 +166,9 @@ final class SelectionCard: NSPanel {
         result = nil
         spoken = nil
         self.correcting = correcting
+        clipboardAtStart = NSPasteboard.general.changeCount
+        opened += 1
+        logCorrection(.unsent)
         replaceIn = nil
         notPasted = nil
         header.stringValue = status
@@ -180,12 +190,19 @@ final class SelectionCard: NSPanel {
         // a fix. Typographic quotes don't count (`native` is already straight).
         let fixed = r.native.trimmingCharacters(in: .whitespacesAndNewlines)
         let changed = fixed != EnglishCoach.straight(draft)
-        WingmanEnglishLog.record(ComposerSend(
-            text: changed ? fixed : draft, draft: draft, dictated: false, coach: r,
-            corrected: changed, cwd: nil, destination: .clipboard))
-        guard changed else { return showResult("✓ LOOKS GOOD", draft) }
+        // Logged once: as a copy when it reaches the clipboard, else when the card closes.
+        unlogged = ComposerSend(text: changed ? fixed : draft, draft: draft, dictated: false, coach: r,
+                                corrected: changed, cwd: nil, destination: .unsent)
+        guard changed else {
+            logCorrection(.unsent)
+            return showResult("✓ LOOKS GOOD", draft)
+        }
 
         let pb = NSPasteboard.general
+        guard pb.changeCount == clipboardAtStart else {
+            // Something was copied meanwhile: that stays, and Copy offers this.
+            return offerCopy("✓ CORRECTED · NOT PASTED · YOU COPIED SOMETHING", fixed)
+        }
         pb.clearContents()
         if notPasted == nil,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != replaceIn?.processIdentifier {
@@ -195,14 +212,29 @@ final class SelectionCard: NSPanel {
             // Keep the selection's leading/trailing spaces and newlines.
             let lead = text.prefix(while: \.isWhitespace)
             let trail = String(text.reversed().prefix(while: \.isWhitespace).reversed())
-            pb.setString(String(lead) + fixed + trail, forType: .string)
+            guard pb.setString(String(lead) + fixed + trail, forType: .string) else { return offerCopy("CAN'T COPY", fixed) }
+            logCorrection(.clipboard)
             ignoreInputUntil = Date().addingTimeInterval(0.4)
             SelectedText.paste()
             showResult(r.isTranslation ? "✓ IN ENGLISH" : "✓ CORRECTED", fixed)
         } else {
-            pb.setString(fixed, forType: .string)
+            guard pb.setString(fixed, forType: .string) else { return offerCopy("CAN'T COPY", fixed) }
+            logCorrection(.clipboard)
             showResult("✓ COPIED · ⌘V TO PASTE · " + (notPasted ?? ""), fixed)
         }
+    }
+
+    private func offerCopy(_ status: String, _ text: String) {
+        result = (text, .english)
+        copyButton.isHidden = false
+        showResult(status, text)
+    }
+
+    private func logCorrection(_ destination: ComposerSend.Destination) {
+        guard var send = unlogged else { return }
+        unlogged = nil
+        send.destination = destination
+        WingmanEnglishLog.record(send)
     }
 
     private func showResult(_ status: String, _ text: String) {
@@ -266,6 +298,7 @@ final class SelectionCard: NSPanel {
         task = nil
         coach.cancel()
         speaker.stop()
+        logCorrection(.unsent)
         replaceIn = nil
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
@@ -279,9 +312,13 @@ final class SelectionCard: NSPanel {
     @objc private func copyClicked() {
         guard let result else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(result.text, forType: .string)
+        guard NSPasteboard.general.setString(result.text, forType: .string) else { NSSound.beep(); return }
+        logCorrection(.clipboard)
         header.stringValue = "✓ COPIED"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.dismiss() }
+        let card = opened
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            if self?.opened == card { self?.dismiss() } // not a newer one
+        }
     }
 
     @objc private func speakClicked() {

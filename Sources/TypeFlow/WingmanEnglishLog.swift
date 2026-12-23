@@ -138,7 +138,8 @@ enum WingmanEnglishLog {
         guard var coach = send.coach,
               let vault = activeVault() else { return }
         coach.fixes = Array(coach.fixes.prefix(loggedFixes))
-        if let cwd = send.cwd ?? from, isSkipped(cwd, vaultConfig(vault)) { return }
+        let config = vaultConfig(vault)
+        if [send.cwd, coach.checkedIn, from].contains(where: { $0.map { isSkipped($0, config) } ?? false }) { return }
 
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
