@@ -90,25 +90,23 @@ enum TrackChanges {
     static func sides(from draft: String, to native: String, size: CGFloat)
         -> (mine: NSAttributedString, corrected: NSAttributedString)? {
         // Straight vs curly quotes are the same character to a reader, not a change.
-        let a = tokens(EnglishCoach.straight(draft)), b = tokens(EnglishCoach.straight(native))
+        let draft = EnglishCoach.straight(draft), native = EnglishCoach.straight(native)
+        let a = tokens(draft), b = tokens(native)
         guard !a.isEmpty, !b.isEmpty, a.count * b.count <= maxCells else { return nil }
         let ops = diff(a, b)
         let slip = slips(ops)
         let base = NSFont.systemFont(ofSize: size)
-        func build(_ keep: (Op, Bool) -> (String, [NSAttributedString.Key: Any])?) -> NSAttributedString {
-            let out = NSMutableAttributedString()
-            var previous: String?
+        // Colors the text itself, so its own spacing and line breaks stay.
+        func build(_ text: String, _ keep: (Op, Bool) -> (String, [NSAttributedString.Key: Any])?) -> NSAttributedString {
+            let out = NSMutableAttributedString(string: text, attributes: [.font: base])
+            var ranges = tokenRanges(text).map(\.1).makeIterator()
             for (n, op) in ops.enumerated() {
-                guard let (text, attrs) = keep(op, slip[n]) else { continue }
-                if let previous, needsSpace(between: previous, and: text) {
-                    out.append(NSAttributedString(string: " ", attributes: [.font: base]))
-                }
-                out.append(NSAttributedString(string: text, attributes: attrs))
-                previous = text
+                guard let (_, attrs) = keep(op, slip[n]), let range = ranges.next() else { continue }
+                out.setAttributes(attrs, range: range)
             }
             return out
         }
-        let mine = build { op, isSlip in
+        let mine = build(draft) { op, isSlip in
             switch op {
             case .same(let t): return (t, [.font: base, .foregroundColor: NSColor.secondaryLabelColor])
             case .removed(let t):
@@ -117,7 +115,7 @@ enum TrackChanges {
             case .added: return nil
             }
         }
-        let corrected = build { op, isSlip in
+        let corrected = build(native) { op, isSlip in
             switch op {
             case .same(let t): return (t, [.font: NSFont.systemFont(ofSize: size + 1, weight: .medium),
                                            .foregroundColor: NSColor.labelColor])
@@ -127,6 +125,25 @@ enum TrackChanges {
             }
         }
         return (mine, corrected)
+    }
+
+    /// One fix on one line: the writer's words, an arrow, the right ones. Only the
+    /// words that differ are colored, so the mistake itself stands out.
+    static func beforeAfter(_ original: String, _ correction: String, size: CGFloat) -> NSAttributedString {
+        let struck: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.systemRed,
+            .strikethroughStyle: NSUnderlineStyle.single.rawValue]
+        guard !correction.isEmpty else { return NSAttributedString(string: original, attributes: struck) }
+        // The same words, only spaced differently: there's no word to color, so all of it is.
+        let sameWords = tokens(EnglishCoach.straight(original)) == tokens(EnglishCoach.straight(correction))
+        let parts = sameWords ? nil : sides(from: original, to: correction, size: size)
+        let out = NSMutableAttributedString(attributedString: parts?.mine
+            ?? NSAttributedString(string: original, attributes: struck))
+        out.append(NSAttributedString(string: "  →  ", attributes: [
+            .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.labelColor]))
+        out.append(parts?.corrected ?? NSAttributedString(string: correction, attributes: [
+            .font: NSFont.systemFont(ofSize: size + 1, weight: .bold), .foregroundColor: NSColor.systemGreen]))
+        return out
     }
 
     /// Character ranges in `current` that the coach removed or replaced from the
