@@ -52,6 +52,10 @@ struct CoachResult: Codable, Equatable {
     var model = ""
     /// Who ran it — `CoachProvider.logID` (set after decoding; not part of the schema).
     var provider = ""
+    /// The folder of the session the draft was checked in (never encoded). The check
+    /// can outlive that session and go to another one; it stays out of the log if
+    /// this folder is excluded.
+    var checkedIn: String?
     /// Reply mode only: what the message being answered asks, in order. nil for
     /// a plain check — that's how the panel and the log tell the modes apart.
     var asked: [CoachQuestion]? = nil
@@ -405,6 +409,8 @@ final class EnglishCoach {
             : try? JSONDecoder().decode(CoachResult.self, from: data) else {
             throw CoachError.badOutput
         }
+        // An empty correction would erase the text it's pasted over.
+        guard !result.native.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CoachError.badOutput }
         if mode.isReply, result.asked == nil { result.asked = [] }
         var cleaned = Self.cleaned(result)
         cleaned.model = model
@@ -498,7 +504,8 @@ final class EnglishCoach {
             throw CoachError.failed(msg.map { "Claude (\(account)): \($0)" }
                 ?? "Claude failed — run `claude-\(account)` in a terminal and /login if you're signed out.")
         }
-        guard let structured = obj?["structured_output"],
+        // Anything but an object (null) would raise an exception below.
+        guard let structured = obj?["structured_output"] as? [String: Any],
               let data = try? JSONSerialization.data(withJSONObject: structured)
         else { throw CoachError.badOutput }
         return data
@@ -541,8 +548,18 @@ final class EnglishCoach {
     }
 
     func cancel() {
-        if process?.isRunning == true { process?.terminate() }
+        if let process { Self.stop(process) }
         process = nil
+    }
+
+    /// Ends the CLI: asks first, and kills one that ignores it. One that isn't
+    /// running (not started yet, or over) can't be terminated.
+    nonisolated private static func stop(_ p: Process) {
+        guard p.isRunning else { return }
+        p.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
     }
 
     // MARK: - Process
@@ -570,8 +587,8 @@ final class EnglishCoach {
 
         let state = RunState()
         let timer = DispatchWorkItem { [weak p] in
-            state.timedOut = true
-            if p?.isRunning == true { p?.terminate() }
+            state.update { $0.timedOut = true }
+            if let p { Self.stop(p) }
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.timeout, execute: timer)
         defer { timer.cancel() }
@@ -583,16 +600,20 @@ final class EnglishCoach {
                 let drained = DispatchGroup()
                 drained.enter()
                 DispatchQueue.global().async {
-                    state.errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    let data = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    state.update { $0.errData = data }
                     drained.leave()
                 }
                 drained.enter()
                 DispatchQueue.global().async {
-                    state.outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    state.update { $0.outData = data }
                     drained.leave()
                 }
                 p.terminationHandler = { proc in
-                    drained.wait()
+                    // Not forever: a process the CLI left behind can hold the pipes open.
+                    _ = drained.wait(timeout: .now() + 5)
+                    let state = state.values
                     if proc.terminationReason == .uncaughtSignal {
                         // Killed by us (a newer check / cancel(), or the timeout), or it crashed.
                         let error: Error = state.timedOut
@@ -607,7 +628,7 @@ final class EnglishCoach {
                 }
                 do {
                     try p.run()
-                    if state.cancelled { p.terminate() } // cancelled just before it started
+                    if state.values.cancelled { Self.stop(p) } // cancelled just before it started
                     // Off the main thread: a screenshot is bigger than the pipe, so this waits
                     // for the CLI to read it. One that quits first must not take the app with
                     // it (SIGPIPE).
@@ -624,18 +645,24 @@ final class EnglishCoach {
                 }
             }
         } onCancel: { [weak p] in
-            state.cancelled = true
-            if p?.isRunning == true { p?.terminate() } // one that isn't running throws
+            state.update { $0.cancelled = true }
+            if let p { Self.stop(p) }
         }
     }
 
     /// Shared between the timeout timer, the pipe readers, and the termination
-    /// handler — each runs on its own queue, and each field has a single writer.
+    /// handler — each runs on its own queue.
     private final class RunState: @unchecked Sendable {
-        var timedOut = false
-        var cancelled = false
-        var outData = Data()
-        var errData = Data()
+        struct Values {
+            var timedOut = false
+            var cancelled = false
+            var outData = Data()
+            var errData = Data()
+        }
+        private let lock = NSLock()
+        private var stored = Values()
+        var values: Values { lock.withLock { stored } }
+        func update(_ change: (inout Values) -> Void) { lock.withLock { change(&stored) } }
     }
 
     /// `--disable x` for every enabled feature, which keeps the prompt small.
@@ -649,23 +676,39 @@ final class EnglishCoach {
     }
 
     /// The features `codex features list` reports as on.
-    private static func features(codex: URL) async -> [String] {
-        await Task.detached {
-            let p = Process()
-            p.executableURL = codex
-            p.arguments = ["features", "list"]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = FileHandle.nullDevice
-            p.standardInput = FileHandle.nullDevice
-            guard (try? p.run()) != nil else { return [] }
+    /// nil when it doesn't say, so the next check asks again.
+    private static func features(codex: URL) async -> [String]? {
+        await Task.detached { readFeatures(codex: codex) }.value
+    }
+
+    nonisolated private static func readFeatures(codex: URL) -> [String]? {
+        let p = Process()
+        p.executableURL = codex
+        p.arguments = ["features", "list"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let timer = DispatchWorkItem { stop(p) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: timer)
+        defer { timer.cancel() }
+        let state = RunState(), drained = DispatchGroup()
+        drained.enter()
+        DispatchQueue.global().async {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
-                let cols = line.split(whereSeparator: { $0.isWhitespace })
-                return cols.last == "true" ? cols.first.map(String.init) : nil
-            }
-        }.value
+            state.update { $0.outData = data }
+            drained.leave()
+        }
+        // As in `run`: what it left behind may hold the pipe open.
+        guard drained.wait(timeout: .now() + 13) == .success else { return nil }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        let data = state.values.outData
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+            let cols = line.split(whereSeparator: { $0.isWhitespace })
+            return cols.last == "true" ? cols.first.map(String.init) : nil
+        }
     }
 
     private static func codexURL() -> URL? {

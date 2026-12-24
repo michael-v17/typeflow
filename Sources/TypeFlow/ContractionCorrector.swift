@@ -48,6 +48,14 @@ enum ContractionCorrector {
         return CharacterSet.whitespacesAndNewlines.contains(s) || "\"'“‘([{¿¡—–,;!?…".unicodeScalars.contains(s)
     }
 
+    /// Whether `word` is over once `next` is typed after it: a space or prose
+    /// punctuation, so "i_count", "i=0" and "dont_retry" stay as typed. After "i"
+    /// or "im" a period may start a file name or "i.e.", so those wait.
+    static func canEndWord(_ word: String, before next: Unicode.Scalar) -> Bool {
+        if next == "." { return !["i", "im", "ive"].contains(word.lowercased()) }
+        return CharacterSet.whitespacesAndNewlines.contains(next) || ",?!;:)]}\"'”’…—–".unicodeScalars.contains(next)
+    }
+
     /// A capital for the word just finished (a space or , ? ! ; : typed right
     /// after it, caret after that), when it starts a sentence — the draft's start,
     /// or after . ? ! and a space or newline — or is "i'm", "i've", "i'll", "i'd".

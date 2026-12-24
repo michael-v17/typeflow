@@ -73,7 +73,10 @@ final class SlowWarpTests: XCTestCase {
     }
 
     func testAFreezeEndsTheWaitAtItsLimit() {
+        let start = Date()
         XCTAssertEqual(RichInputCheck.wait(timeout: 5, frozenLimit: 0.2) { .noAnswer }, .noAnswer)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.2)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
     }
 
     // MARK: - The clipboard
@@ -89,7 +92,9 @@ final class SlowWarpTests: XCTestCase {
     func testSomethingNewerIsNotOverwritten() {
         copy("old")
         let borrowed = WarpInjector.Borrowed("prompt", on: pb)
+        XCTAssertTrue(borrowed.isOurs)
         copy("newer")
+        XCTAssertFalse(borrowed.isOurs) // so the send stops: Warp may have pasted this
         borrowed.giveBack()
         XCTAssertEqual(pb.string(forType: .string), "newer")
     }

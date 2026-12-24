@@ -35,7 +35,11 @@ final class ProcessWatcher {
     /// most-recently-started heuristic. Cleared automatically when the
     /// selected session disappears, or when a newer session is started (the
     /// `claude` you just launched supersedes a stale pick).
-    var preferredPID: pid_t?
+    var preferredPID: pid_t? {
+        get { lock.withLock { preferred } }
+        set { lock.withLock { preferred = newValue } }
+    }
+    private var preferred: pid_t?
 
     /// Set TYPEFLOW_DEBUG=1 in the environment to see watcher diagnostics on stderr.
     private static let debug: Bool = ProcessInfo.processInfo.environment["TYPEFLOW_DEBUG"] == "1"
@@ -198,11 +202,11 @@ final class ProcessWatcher {
     private static func ttyPath(from info: proc_bsdinfo) -> String? {
         let raw = info.e_tdev
         guard raw != UInt32.max, raw != 0 else { return nil }
-        // devname() returns a static buffer string like "ttys003" for the dev_t.
-        guard let cstr = devname(dev_t(bitPattern: UInt32(raw)), S_IFCHR) else {
-            return nil
-        }
-        let name = String(cString: cstr)
+        // A name like "ttys003" for the dev_t. Not devname(): its one static buffer
+        // would be shared by the watcher's queue and the main thread.
+        var buf = [CChar](repeating: 0, count: 128)
+        guard devname_r(dev_t(bitPattern: UInt32(raw)), S_IFCHR, &buf, Int32(buf.count)) != nil else { return nil }
+        let name = String(cString: buf)
         guard !name.isEmpty, name != "??" else { return nil }
         return "/dev/" + name
     }

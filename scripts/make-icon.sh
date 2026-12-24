@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-xcrun swiftc -target arm64-apple-macos26.0 scripts/render-icon.swift -o /tmp/render-icon
+xcrun swiftc -target "$(uname -m)-apple-macos26.0" scripts/render-icon.swift -o /tmp/render-icon
 /tmp/render-icon /tmp/icon-1024.png
 
 ICONSET=/tmp/AppIcon.iconset

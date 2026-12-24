@@ -123,6 +123,18 @@ final class TmuxDeliveryTests: XCTestCase {
         XCTAssertEqual(TmuxSender.run(server + ["list-buffers"]), "") // nothing left behind
     }
 
+    /// The Enter would run what waits in the other pane; with input off, nothing arrives.
+    func testSynchronizedOrClosedPanesAreRefused() {
+        TmuxSender.run(server + ["new-session", "-d", "-s", "t", "cat"])
+        TmuxSender.run(server + ["split-window", "-t", "t", "cat"])
+        TmuxSender.run(server + ["set-option", "-w", "-t", "t", "synchronize-panes", "on"])
+        XCTAssertEqual(TmuxSender.send("hello", to: "t:0.0", server: server), .failed)
+        TmuxSender.run(server + ["set-option", "-w", "-t", "t", "synchronize-panes", "off"])
+        XCTAssertEqual(TmuxSender.send("hello", to: "t:0.0", server: server), .submitted)
+        TmuxSender.run(server + ["select-pane", "-d", "-t", "t:0.0"])
+        XCTAssertEqual(TmuxSender.send("hello", to: "t:0.0", server: server), .failed)
+    }
+
     func testMissingPaneFails() {
         XCTAssertNotNil(TmuxSender.run(server + ["new-session", "-d", "-s", "t", "cat"]))
         XCTAssertEqual(TmuxSender.send("hello", to: "%99", server: server), .failed)

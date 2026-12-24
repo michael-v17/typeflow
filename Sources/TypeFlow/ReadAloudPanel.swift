@@ -93,7 +93,7 @@ final class ReadAloudPanel: NSPanel {
     func read(_ text: String, from app: NSRunningApplication?) {
         icon.image = app?.icon ?? NSApp.applicationIconImage
         name.stringValue = app?.localizedName ?? "TypeFlow"
-        speaker.speak(text, language: DraftLanguage.detect(text) ?? .english)
+        speaker.speak(text, language: Translator.source(of: text))
         refreshPauseButton()
         place()
         orderFrontRegardless()

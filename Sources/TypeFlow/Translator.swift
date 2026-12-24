@@ -41,7 +41,7 @@ enum Translator {
 
     /// `DraftLanguage.detect` waits for 2+ words; a single word gets the
     /// recognizer's best guess, English when it can't tell.
-    private static func source(of text: String) -> DraftLanguage {
+    static func source(of text: String) -> DraftLanguage {
         if let lang = DraftLanguage.detect(text) { return lang }
         let recognizer = NLLanguageRecognizer()
         recognizer.languageConstraints = [.english, .spanish]

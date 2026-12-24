@@ -172,6 +172,8 @@ final class GrammarReviewer {
             guard let r = wholeWordRange(of: fix.original, in: ns, from: cursor)
                     ?? wholeWordRange(of: fix.original, in: ns, from: 0) else { continue }
             if dropsPlural(fix, at: r, in: ns) { continue }
+            // Two fixes for the same words would garble them when both are applied.
+            if spans.contains(where: { NSIntersectionRange($0.range, r).length > 0 }) { continue }
             spans.append(GrammarSpan(range: r, original: fix.original,
                                      correction: fix.correction, reason: fix.reason))
             cursor = r.location + r.length
@@ -208,6 +210,8 @@ final class GrammarReviewer {
     private static let singularCue: Set<String> = [
         "a", "an", "one", "this", "that", "each", "every", "another", "single",
     ]
+    /// After these the word is a verb: "they works" → "they work" is a real fix.
+    private static let verbCue: Set<String> = ["i", "you", "we", "they"]
 
     /// True when the fix only drops a plural ending from one word ("tests" →
     /// "test", "boxes" → "box") and nothing in the sentence asks for the singular.
@@ -223,7 +227,7 @@ final class GrammarReviewer {
         var start = end
         while start > 0, isWordChar(text, start - 1) { start -= 1 }
         let previous = text.substring(with: NSRange(location: start, length: end - start)).lowercased()
-        return !singularCue.contains(previous)
+        return !singularCue.contains(previous) && !verbCue.contains(previous)
     }
 
     /// True when a fix's `original` spans too much text to be a "separated"
@@ -239,10 +243,14 @@ final class GrammarReviewer {
     /// True when the correction removes a negation present in the original —
     /// e.g. "not" → "is", "don't" → "do". Refuses that fix outright.
     private static func dropsNegation(from original: String, to correction: String) -> Bool {
-        let negations = ["not", "n't", "never", "no ", "cannot", "without", "neither", "nor"]
-        let o = original.lowercased(), c = correction.lowercased()
-        let oHas = negations.contains { o.contains($0) }
-        let cHas = negations.contains { c.contains($0) }
-        return oHas && !cHas
+        let negations: Set = ["not", "never", "no", "cannot", "cant", "wont", "without", "neither", "nor"]
+        func negates(_ s: String) -> Bool {
+            EnglishCoach.straight(s).lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).contains {
+                let word = String($0)
+                return negations.contains(word) || word.hasSuffix("n't")
+                    || ContractionCorrector.autoFixes[word]?.hasSuffix("n't") == true
+            }
+        }
+        return negates(original) && !negates(correction)
     }
 }

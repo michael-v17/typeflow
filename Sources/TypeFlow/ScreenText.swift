@@ -50,16 +50,25 @@ enum ScreenText {
             request.recognitionLanguages = ["en-US", "es-ES"]
             request.usesLanguageCorrection = true
             try VNImageRequestHandler(cgImage: upscaled(image)).perform([request])
-            let lines = (request.results ?? [])
-                // Vision's origin is bottom-left: a higher midY is higher on screen.
-                .sorted { a, b in
-                    abs(a.boundingBox.midY - b.boundingBox.midY) > 0.005
-                        ? a.boundingBox.midY > b.boundingBox.midY
-                        : a.boundingBox.minX < b.boundingBox.minX
-                }
-                .compactMap { $0.topCandidates(1).first?.string }
-            return lines.joined(separator: "\n")
+            let found = request.results ?? []
+            return readingOrder(found.map(\.boundingBox))
+                .compactMap { found[$0].topCandidates(1).first?.string }
+                .joined(separator: "\n")
         }.value
+    }
+
+    /// The boxes' indexes row by row, each row left to right. Vision's origin is
+    /// bottom-left: a higher midY is higher on screen.
+    static func readingOrder(_ boxes: [CGRect]) -> [Int] {
+        var rows: [[Int]] = []
+        for i in boxes.indices.sorted(by: { boxes[$0].midY > boxes[$1].midY }) {
+            if let first = rows.last?.first, boxes[first].midY - boxes[i].midY <= 0.005 {
+                rows[rows.count - 1].append(i)
+            } else {
+                rows.append([i])
+            }
+        }
+        return rows.flatMap { $0.sorted { boxes[$0].minX < boxes[$1].minX } }
     }
 
     /// PNG for the coach, longest side capped at 2000 px: models downscale past

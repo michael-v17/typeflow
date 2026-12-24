@@ -88,6 +88,8 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     private var sendFailCopyGap: NSLayoutConstraint!
     /// The text of the send that failed, while its message is up.
     private var failedSendText: String?
+    /// The whole send behind it, to log it if it's copied instead.
+    private var failedSend: ComposerSend?
     /// Header ⋯: keep open, all desktops, Warp/Copy and the full shortcut list.
     private let moreButton = NSButton()
     /// Picks who runs ⌘K: a Codex model (Luna or Terra), a Claude account + model, or Antigravity.
@@ -436,6 +438,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         textDelegate.onSubmitOriginal = { [weak self] in self?.submitOriginal() }
         textDelegate.isCoachShowing = { [weak self] in self?.coachState != nil }
         textDelegate.onTextChanged = { [weak self] in self?.handleTextChange() }
+        textDelegate.onReplaceAll = { [weak self] in self?.replacedDraft = $0 }
         textDelegate.onSelectionChanged = { [weak self] in self?.clearGhostIfCaretMoved() }
         textView.delegate = textDelegate
         textView.onTypingIntoEmpty = { [weak self] in
@@ -1035,10 +1038,17 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// Guards against re-entrancy when our own edit triggers `textDidChange`.
     private var isCorrecting = false
 
+    /// What was in the box, when one edit replaces all of it (`handleTextChange`).
+    private var replacedDraft: String?
+
     /// Runs on every text change: first apply contraction autocorrect (on a
     /// finished word), then refresh the word-completion ghost.
     private func handleTextChange() {
-        if textView.string.isEmpty { // draft abandoned, and its correction with it
+        let replaced = replacedDraft
+        replacedDraft = nil
+        if textView.string.isEmpty || replaced.map({ $0 != textView.string }) ?? false {
+            // Draft abandoned, or another text pasted over all of it: its correction
+            // must not go out in the new one's place.
             flushUnsentCheck(for: checkKey)
             dismissCoach()
         } else if case .failed = coachState {
@@ -1239,18 +1249,22 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         guard let boundary = Unicode.Scalar(ns.character(at: caret - 1)),
               !CharacterSet.letters.contains(boundary) else { return }
 
-        // The run of letters ending just before that boundary char.
-        var start = caret - 1
+        // The run of letters ending just before that boundary char; "so did i. "
+        // waited for the space after the period (`canEndWord`).
+        var end = caret - 1
+        if CharacterSet.whitespacesAndNewlines.contains(boundary), ns.character(at: end - 1) == UInt16(UInt8(ascii: ".")) { end -= 1 }
+        var start = end
         while start > 0 {
             guard let s = Unicode.Scalar(ns.character(at: start - 1)),
                   CharacterSet.letters.contains(s) else { break }
             start -= 1
         }
-        let wordRange = NSRange(location: start, length: (caret - 1) - start)
+        let wordRange = NSRange(location: start, length: end - start)
         // >= 1 so a lone "i" can be capitalized to "I"; the corrector's map only
         // matches known words, so other single letters are left alone.
         guard wordRange.length >= 1, ContractionCorrector.canStartWord(in: ns, at: start) else { return }
         let word = ns.substring(with: wordRange)
+        guard ContractionCorrector.canEndWord(word, before: boundary) else { return }
         guard let corrected = ContractionCorrector.correction(for: word) else { return }
 
         isCorrecting = true
@@ -1332,7 +1346,15 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         self.sessions = sessions
         // Forget drafts for sessions that no longer exist.
         let alive = Set(sessions.map { $0.pid })
-        for pid in unsentChecks.keys where pid > 0 && !alive.contains(pid) { flushUnsentCheck(for: pid) }
+        for pid in unsentChecks.keys where pid > 0 && !alive.contains(pid) {
+            if pid == currentPID, !(selection?.text ?? textView.string).isEmpty {
+                // Its draft stays on screen, so the check still belongs to it.
+                flushUnsentCheck(for: 0)
+                unsentChecks[0] = unsentChecks.removeValue(forKey: pid)
+            } else {
+                flushUnsentCheck(for: pid)
+            }
+        }
         drafts = drafts.filter { alive.contains($0.key) }
         tabNames = tabNames.filter { alive.contains($0.key) }
         draftsDictated = draftsDictated.filter { alive.contains($0.key) }
@@ -1447,6 +1469,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// Enter will go. When the tab maps to a known claude session we also swap to
     /// that session's draft.
     @objc private func followTick() {
+        guard !isSending else { return } // it would wait on a frozen Warp, past the send's own limit
         let title = WarpInspector.focusedWindowTitle()
         // Prefer Warp's own record of the active tab: its cwd matches a session
         // exactly, and its custom name is what the user sees in the tab list.
@@ -1575,6 +1598,10 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// selected text and check it right away. Enter copies the result and hides
     /// back to that app; the session's draft is parked until then.
     func correctSelection(_ text: String) {
+        guard !isSending else { // the box still holds the draft being sent
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.correctSelection(text) }
+            return
+        }
         if selection == nil {
             if let cur = currentPID { drafts[cur] = textView.string } // in case the session goes away meanwhile
             selection = ParkedDraft(text: textView.string, dictated: liveDictated, context: liveContext,
@@ -1695,13 +1722,15 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             NSSound.beep(); return
         }
+        guard screenshotTask == nil else { NSSound.beep(); return } // the new message isn't in yet
         var deep = false
         if case .result(let r, let d) = coachState, !isEdited(since: d) {
-            // Already deep. A translation never is: ⌘K again explains it, even when the
-            // picked model is also the deep one (Sonnet).
-            guard r.isTranslation || !EnglishCoach.isDeep(r.model) else { NSSound.beep(); return }
+            // Already deep. A bare translation never is: ⌘K again explains it, even when
+            // the picked model is also the deep one (Sonnet).
+            guard r.isBareTranslation || !EnglishCoach.isDeep(r.model) else { NSSound.beep(); return }
             deep = true
         }
+        let folder = writtenIn // its session may be gone when the answer lands
         let context = liveContext.map { EnglishCoach.Context(text: $0.text, image: $0.image) }
         textView.suggestion = nil
         ghostCompleter.cancel()
@@ -1716,13 +1745,8 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
                 // Edits made while it ran don't void it: it lands as a correction
                 // of the draft it saw. A session switch or ⎋ cancels it.
                 guard !Task.isCancelled else { return }
-                self.coachState = .result(result, draft: draft)
-                self.unsentChecks[self.checkKey] = ComposerSend(
-                    text: result.native,
-                    draft: draft.trimmingCharacters(in: .whitespacesAndNewlines),
-                    dictated: self.liveDictated, coach: result, corrected: false,
-                    cwd: self.sessions.first(where: { $0.pid == self.currentPID })?.cwd,
-                    destination: .unsent, reply: context != nil)
+                self.landCheck(result, draft: draft, reply: context != nil, from: folder)
+                return
             } catch is CancellationError {
                 return
             } catch {
@@ -1731,6 +1755,31 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             }
             self.renderCoach()
         }
+    }
+
+    /// A finished check: show it, and keep it to be logged as unsent if its draft
+    /// never goes out.
+    func landCheck(_ result: CoachResult, draft: String, reply: Bool, from folder: String?) {
+        var result = result
+        result.checkedIn = folder
+        coachState = .result(result, draft: draft)
+        unsentChecks[checkKey] = ComposerSend(
+            text: result.native, draft: draft.trimmingCharacters(in: .whitespacesAndNewlines),
+            dictated: liveDictated, coach: result, corrected: false,
+            cwd: folder, destination: .unsent, reply: reply)
+        renderCoach()
+    }
+
+    /// The folder of the session the visible draft belongs to; none for text from
+    /// another app.
+    private var writtenIn: String? {
+        selection == nil ? sessions.first(where: { $0.pid == currentPID })?.cwd : nil
+    }
+
+    /// The text went out. Its check was logged with it when `logged`; one that
+    /// wasn't (dismissed, then the draft edited) is logged as unsent.
+    private func settleCheck(logged: Bool) {
+        if logged { unsentChecks[checkKey] = nil } else { flushUnsentCheck(for: checkKey) }
     }
 
     /// Log a session's pending ⌘K check as unsent — its draft won't be sent.
@@ -1777,7 +1826,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         case .result(let r, let draft):
             // Edited: ⌘K checks the new text; otherwise it re-checks this one deeper.
             let recheck = isEdited(since: draft) ? "   ⌘K check again"
-                : (EnglishCoach.isDeep(r.model) && !r.isTranslation) || r.isClean(for: draft) ? "" : "   ⌘K deeper"
+                : (EnglishCoach.isDeep(r.model) && !r.isBareTranslation) || r.isClean(for: draft) ? "" : "   ⌘K deeper"
             let sendWhat = r.isReply ? "reply" : r.isTranslation ? "English" : "corrected"
             return r.isClean(for: draft) ? "↵ \(enterVerb)\(recheck)"
                 : "↵ \(enterVerb) \(sendWhat)   ⌥↵ mine\(recheck)"
@@ -1798,6 +1847,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     /// Rebuild the coaching panel for `coachState`, resize the window to fit, and
     /// swap the footer hint to the keys that apply right now.
     private func renderCoach() {
+        hideSendFailure() // its Copy offers a version that may not be the one shown now
         layoutCoach()
         hintLabel.stringValue = coachHint
         hintLabel.textColor = .tertiaryLabelColor // a pending "✓ Copied" flash ends here
@@ -1926,7 +1976,9 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         }
 
         if r.isClean(for: draft) {
-            let msg = r.isReply ? "✓ Your reply answers it naturally. No changes needed."
+            let msg = r.asked?.contains(where: { !$0.answered }) == true
+                ? "✓ Sounds natural, but a question above has no answer yet."
+                : r.isReply ? "✓ Your reply answers it naturally. No changes needed."
                 : "✓ Sounds natural. No changes needed."
             rows.append(coachLabel(msg, size: 13, color: .systemGreen, width: width))
             return rows
@@ -2138,8 +2190,16 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         case .result(let r, let draft):
             return (text, r, false, draft)
         default:
-            return (text, nil, false, text)
+            // Checked, then the correction was dismissed: sent as written.
+            return (text, dismissedCheck, false, text)
         }
+    }
+
+    /// The check of exactly the visible draft, when its correction was dismissed.
+    private var dismissedCheck: CoachResult? {
+        guard let check = unsentChecks[checkKey], check.reply == (liveContext != nil),
+              check.draft == textView.string.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return check.coach
     }
 
     /// Enter. While a check is still running, Enter waits — ⌥↵ sends the draft
@@ -2177,14 +2237,20 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         guard !text.isEmpty else { NSSound.beep(); return }
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(text, forType: .string)
-        WingmanEnglishLog.record(ComposerSend(
+        let written = pb.setString(text, forType: .string)
+        let copied = ComposerSend(
             text: text,
             draft: (draft ?? textView.string).trimmingCharacters(in: .whitespacesAndNewlines),
             dictated: liveDictated, coach: coach, corrected: corrected,
-            cwd: nil, destination: .clipboard, reply: liveContext != nil),
-            from: selection == nil ? sessions.first(where: { $0.pid == currentPID })?.cwd : nil)
-        unsentChecks[checkKey] = nil
+            cwd: nil, destination: .clipboard, reply: liveContext != nil)
+        guard written else {
+            NSSound.beep()
+            showSendFailure(text, message: Self.copyFailedMessage)
+            failedSend = copied
+            return
+        }
+        WingmanEnglishLog.record(copied, from: writtenIn)
+        settleCheck(logged: coach != nil)
         let fromSelection = selection != nil
         clear()
         if keepOpen && !fromSelection { // a selection goes back to its app to be pasted
@@ -2205,6 +2271,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     func showSendFailure(_ text: String, message: String = WarpInjector.InjectError.richInputMessage,
                          activate: Bool = true) {
         failedSendText = text
+        failedSend = nil // `send` fills it in once it knows the send failed
         hintLabel.stringValue = message
         hintLabel.textColor = .systemRed
         sendFailCopyButton.isHidden = false
@@ -2224,6 +2291,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
     private func hideSendFailure() {
         guard failedSendText != nil else { return }
         failedSendText = nil
+        failedSend = nil
         sendFailCopyButton.isHidden = true
         sendFailCopyWidth.isActive = true
         sendFailCopyGap.constant = 0
@@ -2235,7 +2303,14 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
         guard let text = failedSendText else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(text, forType: .string)
+        guard pb.setString(text, forType: .string) else { NSSound.beep(); return }
+        if var copied = failedSend {
+            let from = copied.cwd ?? writtenIn
+            copied.cwd = nil
+            copied.destination = .clipboard
+            WingmanEnglishLog.record(copied, from: from)
+            settleCheck(logged: copied.coach != nil)
+        }
         hideSendFailure()
         makeFirstResponder(textView)
         flashHint("✓ Copied — paste it anywhere with ⌘V")
@@ -2274,15 +2349,19 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             text: text,
             draft: (draft ?? textView.string).trimmingCharacters(in: .whitespacesAndNewlines),
             dictated: liveDictated, coach: coach, corrected: corrected,
-            cwd: sessions.first(where: { $0.pid == currentPID })?.cwd, reply: liveContext != nil)
+            cwd: sessions.first(where: { $0.pid == currentPID })?.cwd,
+            reply: liveContext != nil)
         // If the send failed (e.g. Warp not running), keep the text and the
         // window so the user doesn't lose their prompt.
         speaker.stop()
         isSending = true
         let outcome = onSubmit?(send) ?? .failed
         isSending = false
-        guard outcome != .failed else { return }
-        unsentChecks[checkKey] = nil
+        guard outcome != .failed else {
+            if failedSendText != nil { failedSend = send }
+            return
+        }
+        settleCheck(logged: coach != nil)
         clear()
         if outcome == .copied {
             // Warp keeps the focus, so ⌘V lands there. The composer stays long
@@ -2295,7 +2374,7 @@ final class ComposerWindow: NSWindow, NSMenuDelegate {
             // The send activates Warp; re-focus the composer once it has landed
             // so the next prompt can be typed right away.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let self else { return }
+                guard let self, self.isVisible else { return } // closed meanwhile
                 NSApp.activate(ignoringOtherApps: true)
                 self.makeKeyAndOrderFront(nil)
                 self.makeFirstResponder(self.textView)
@@ -2571,6 +2650,8 @@ final class ComposerTextDelegate: NSObject, NSTextViewDelegate {
     var isCoachShowing: (() -> Bool)?
     var onCancel: (() -> Void)?
     var onTextChanged: (() -> Void)?
+    /// One edit is about to replace the whole text; called with the old one.
+    var onReplaceAll: ((String) -> Void)?
     var onSelectionChanged: (() -> Void)?
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -2627,6 +2708,13 @@ final class ComposerTextDelegate: NSObject, NSTextViewDelegate {
         default:
             return false
         }
+    }
+
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+        if range.length > 0, range.length == (textView.string as NSString).length, replacementString?.isEmpty == false {
+            onReplaceAll?(textView.string)
+        }
+        return true
     }
 
     func textDidChange(_ notification: Notification) {
